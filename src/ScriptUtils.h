@@ -601,7 +601,12 @@ namespace scriptutils
     inline CKParameterLocal *GenerateInputParameter<const char *>(CKBehavior *script, CKBehavior *beh, int inPos, const char *value)
     {
         CKParameterLocal *param = GenerateInputParameter(script, beh, inPos);
-        param->SetValue(value);
+        // A string parameter is sized to its content: without the size,
+        // CKParameter::SetValue copies the parameter's current buffer size
+        // (64 bytes for a fresh string parameter) from a shorter C string and
+        // reads past its end (AddressSanitizer; faults when the string ends
+        // near a page boundary).
+        param->SetValue(value, value ? (int)strlen(value) + 1 : 0);
         return param;
     }
 
