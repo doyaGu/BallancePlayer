@@ -207,6 +207,37 @@ static void ConfigureSdlVideoDriver()
 #endif
 }
 
+static bool GetWindowPixelSize(SDL_Window *sdlWindow, WIN_HANDLE mainWindow,
+                               int fallbackWidth, int fallbackHeight,
+                               int &outWidth, int &outHeight)
+{
+    outWidth = fallbackWidth;
+    outHeight = fallbackHeight;
+    if (sdlWindow)
+    {
+        int pixelWidth = 0;
+        int pixelHeight = 0;
+        if (SDL_GetWindowSizeInPixels(sdlWindow, &pixelWidth, &pixelHeight) &&
+            pixelWidth > 0 && pixelHeight > 0)
+        {
+            outWidth = pixelWidth;
+            outHeight = pixelHeight;
+            return true;
+        }
+    }
+    if (mainWindow)
+    {
+        CKRECT rc;
+        if (VxGetClientRect(mainWindow, &rc) && rc.right > rc.left && rc.bottom > rc.top)
+        {
+            outWidth = rc.right - rc.left;
+            outHeight = rc.bottom - rc.top;
+            return true;
+        }
+    }
+    return outWidth > 0 && outHeight > 0;
+}
+
 CGamePlayer::CGamePlayer()
     : m_State(eInitial),
       m_MainWindow(NULL),
@@ -274,7 +305,10 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     }
 
     WIN_HANDLE handle = (!m_Config.childWindowRendering) ? m_MainWindow : m_RenderWindow;
-    CKRECT rect = {0, 0, m_Config.width, m_Config.height};
+    int renderWidth = m_Config.width;
+    int renderHeight = m_Config.height;
+    GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, renderWidth, renderHeight);
+    CKRECT rect = {0, 0, renderWidth, renderHeight};
     m_RenderContext = m_RenderManager->CreateRenderContext(handle, m_Config.driver, &rect, FALSE, m_Config.bpp);
     if (!m_RenderContext)
     {
@@ -414,6 +448,7 @@ bool CGamePlayer::Update()
             return false;
         case SDL_EVENT_WINDOW_RESIZED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             OnSize();
             break;
         case SDL_EVENT_WINDOW_MOVED:
@@ -548,7 +583,7 @@ bool CGamePlayer::InitWindow()
 
     m_Config.childWindowRendering = false;
 
-    SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE;
+    SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (m_Config.borderless)
         flags = (SDL_WindowFlags)(flags | SDL_WINDOW_BORDERLESS);
     if (m_Config.fullscreen)
@@ -1365,15 +1400,7 @@ bool CGamePlayer::GoFullscreen()
 
     int width = m_Config.width;
     int height = m_Config.height;
-    if (m_MainWindow)
-    {
-        CKRECT rc;
-        if (VxGetClientRect(m_MainWindow, &rc) && rc.right > rc.left && rc.bottom > rc.top)
-        {
-            width = rc.right - rc.left;
-            height = rc.bottom - rc.top;
-        }
-    }
+    GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, width, height);
 
     m_Config.fullscreen = true;
     if (m_RenderContext->GoFullScreen(width, height, m_Config.bpp, m_Config.driver) != CK_OK)
@@ -1586,6 +1613,17 @@ void CGamePlayer::OnClick(bool dblClk)
     float mouseX = 0.0f;
     float mouseY = 0.0f;
     SDL_GetMouseState(&mouseX, &mouseY);
+    if (m_SdlWindow && m_RenderContext)
+    {
+        int windowWidth = 0;
+        int windowHeight = 0;
+        if (SDL_GetWindowSize(m_SdlWindow, &windowWidth, &windowHeight) &&
+            windowWidth > 0 && windowHeight > 0)
+        {
+            mouseX *= static_cast<float>(m_RenderContext->GetWidth()) / static_cast<float>(windowWidth);
+            mouseY *= static_cast<float>(m_RenderContext->GetHeight()) / static_cast<float>(windowHeight);
+        }
+    }
     int pickX = static_cast<int>(mouseX);
     int pickY = static_cast<int>(mouseY);
 
@@ -1679,7 +1717,12 @@ int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
     }
 
     ResizeWindow();
-    m_RenderContext->Resize();
+    if (m_SdlWindow)
+        SDL_SyncWindow(m_SdlWindow);
+    int pixelWidth = m_Config.width;
+    int pixelHeight = m_Config.height;
+    GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, pixelWidth, pixelHeight);
+    m_RenderContext->Resize(0, 0, pixelWidth, pixelHeight, VX_RESIZE_NOMOVE);
 
     if (fullscreen)
         OnGoFullscreen(false);
@@ -1734,6 +1777,14 @@ void CGamePlayer::OnStopFullscreen(bool persistChange)
             m_Config.width = windowedWidth;
             m_Config.height = windowedHeight;
             SetWindowedWindowStyle();
+            int pixelWidth = m_Config.width;
+            int pixelHeight = m_Config.height;
+            GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, pixelWidth, pixelHeight);
+            if (m_RenderContext &&
+                (m_RenderContext->GetWidth() != pixelWidth || m_RenderContext->GetHeight() != pixelHeight))
+            {
+                m_RenderContext->Resize(0, 0, pixelWidth, pixelHeight, VX_RESIZE_NOMOVE);
+            }
         }
 
         if (m_SdlWindow)
