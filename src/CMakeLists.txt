@@ -45,6 +45,8 @@ set(PLAYER_HEADERS
         StaticPlugins.h
         GamePlayer.h
         GameConfig.h
+        GameData.h
+        UserLayout.h
         PlayerOptions.h
         PlayerSdlShortcuts.h
         ScriptUtils.h
@@ -58,6 +60,8 @@ set(PLAYER_SOURCES
         Player.cpp
         GamePlayer.cpp
         GameConfig.cpp
+        GameData.cpp
+        UserLayout.cpp
         PlayerOptions.cpp
         PlayerSdlShortcuts.cpp
         Hotfix.cpp
@@ -272,3 +276,12 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Player.ini"
         DESTINATION Bin
         COMPONENT Runtime
 )
+
+# Ballance Installer, the app next to Ballance in the macOS disk image, imports
+# the original game's data. The disk image packaging takes it from the build tree.
+if (APPLE)
+    add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
+    target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
+    target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)
+endif ()

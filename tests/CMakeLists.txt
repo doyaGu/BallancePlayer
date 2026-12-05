@@ -62,6 +62,16 @@ add_player_test(PlayerOptionsTest
         DEPENDENCIES VxMath
 )
 
+add_player_test(GameDataTest
+        SOURCES GameDataTest.cpp
+        ${PLAYER_SOURCE_DIR}/GameData.cpp
+        ${PLAYER_SOURCE_DIR}/UserLayout.cpp
+        ${PLAYER_SOURCE_DIR}/GameConfig.cpp
+        ${PLAYER_SOURCE_DIR}/IniFile.cpp
+        ${PLAYER_SOURCE_DIR}/Utils.cpp
+        DEPENDENCIES VxMath
+)
+
 add_player_test(CmdlineParserTest
         SOURCES CmdlineParserTest.cpp
         ${PLAYER_SOURCE_DIR}/CmdlineParser.cpp

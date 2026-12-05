@@ -3,6 +3,8 @@
 
 #include "CmdlineParser.h"
 #include "GameConfig.h"
+#include "GameData.h"
+#include "UserLayout.h"
 #include "GamePlayer.h"
 #include "PlayerOptions.h"
 #include "Logger.h"
@@ -21,7 +23,22 @@ int main(int argc, char **argv)
 
     CGameConfig persistentConfig;
     persistentConfig.SetRuntimeBasePath(runtimeBase.CStr());
+
+    // An app bundle keeps the game data, settings and log in the user's Ballance folder.
+    const bool userLayout = userlayout::IsBundleWithoutGameData(runtimeBase.CStr());
+    if (userLayout)
+    {
+        const std::string userDir = gamedata::GetUserDirectory();
+        if (userDir.empty())
+        {
+            ShowErrorMessage("Failed to create the Ballance folder in Application Support.");
+            return -1;
+        }
+        userlayout::Apply(persistentConfig, runtimeBase.CStr(), userDir.c_str());
+    }
     playeroptions::ApplyPathOptions(persistentConfig, parser);
+    if (userLayout)
+        userlayout::SeedConfig(runtimeBase.CStr(), persistentConfig.GetPath(eConfigPath));
 
     if (!EnsurePersistentConfigReady(persistentConfig))
         return -1;
@@ -41,6 +58,21 @@ int main(int argc, char **argv)
     CLogger::Get().Open(runtimeConfig.ResolvePath(eLogPath, logPath) ? logPath.CStr() : runtimeConfig.GetPath(eLogPath), overwrite);
     if (runtimeConfig.verbose)
         CLogger::Get().SetLevel(CLogger::LEVEL_DEBUG);
+
+    if (userLayout)
+    {
+        XString gameDir;
+        runtimeConfig.ResolvePath(eRootPath, gameDir, true);
+        if (!gamedata::HasGameData(gameDir.CStr()))
+        {
+            CLogger::Get().Error("No game data in %s", gameDir.CStr());
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
+                                     "The game data is not installed yet. Open Ballance Installer from the "
+                                     "Ballance disk image and choose your original Ballance folder.",
+                                     NULL);
+            return 1;
+        }
+    }
 
     VxInitializeMathEnvironment();
     CGamePlayer player;
