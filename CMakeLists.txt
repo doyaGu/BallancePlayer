@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.25)
 
 if (POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
