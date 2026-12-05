@@ -31,12 +31,6 @@ static const char *const kChoose = "Choose Folder…";
 static const char *const kChooseAnother = "Choose Another";
 static const char *const kQuit = "Quit";
 
-#if defined(_WIN32)
-static const char *const kPlayHint = "Start Player.exe, next to BallanceInstaller.exe, to play.";
-#else
-static const char *const kPlayHint = "Start Player, next to BallanceInstaller, to play.";
-#endif
-
 static Choice Ask(SDL_MessageBoxFlags flags, const std::string &text, const char *first, const char *second)
 {
     const SDL_MessageBoxButtonData buttons[] = {
@@ -95,7 +89,9 @@ static std::string MissingItemsText(const std::vector<std::string> &missing)
     return text + "\nThe game may not work without them.";
 }
 
-static bool Install(const std::string &gameDir, const char *playHint)
+// Installs into gameDir. playerPath, if not empty, is the player that the
+// finished dialog offers to start.
+static bool Install(const std::string &gameDir, const std::string &playerPath)
 {
     const std::string request =
         "choose the folder of your original Ballance installation, the one that contains base.cmo. "
@@ -132,7 +128,18 @@ static bool Install(const std::string &gameDir, const char *playHint)
         SDL_Log("Installing game data from %s into %s", source.c_str(), gameDir.c_str());
         if (gamedata::ImportGameData(source, gameDir, error) && gamedata::HasGameData(gameDir))
         {
-            Ask(SDL_MESSAGEBOX_INFORMATION, std::string("The game data is installed. ") + playHint, "OK", NULL);
+            if (playerPath.empty())
+            {
+                Ask(SDL_MESSAGEBOX_INFORMATION, "The game data is installed. Open Ballance to play.", "OK", NULL);
+            }
+            else if (Ask(SDL_MESSAGEBOX_INFORMATION, "The game data is installed.", "Start Ballance", "Close") ==
+                         eFirst &&
+                     !gamedata::StartProgram(playerPath))
+            {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to start %s: %s", playerPath.c_str(),
+                             SDL_GetError());
+                Ask(SDL_MESSAGEBOX_ERROR, "Ballance could not be started.", "OK", NULL);
+            }
             return true;
         }
         if (error.empty())
@@ -238,7 +245,7 @@ int main(int argc, char **argv)
     if (gameDir.empty())
         Ask(SDL_MESSAGEBOX_ERROR, failure, "OK", NULL);
     else
-        installed = Install(gameDir, bundle ? "Open Ballance to play." : kPlayHint);
+        installed = Install(gameDir, bundle ? std::string() : gamedata::ProgramPath(executableDir, "Player"));
     SDL_Quit();
     return installed ? 0 : 1;
 }

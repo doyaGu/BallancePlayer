@@ -35,6 +35,12 @@ namespace gamedata
     // The items of kItems that sourceDir lacks.
     std::vector<std::string> FindMissingItems(const std::string &sourceDir);
 
+    // The path of a program named name in dir, with .exe on Windows.
+    std::string ProgramPath(const std::string &dir, const char *name);
+
+    // Starts the program at path in the background, without waiting for it.
+    bool StartProgram(const std::string &path);
+
     // Copies the items of sourceDir into gameDir, replacing those items and
     // leaving everything else in gameDir alone, and keeps Database.tdb.original
     // next to the copied Database.tdb. Nothing changes if a copy fails.

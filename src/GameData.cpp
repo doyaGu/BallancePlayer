@@ -5,6 +5,8 @@
 #include <system_error>
 
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_process.h>
+#include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_stdinc.h>
 
 namespace fs = std::filesystem;
@@ -54,6 +56,29 @@ namespace gamedata
         const fs::path dir = ToPath(executableDir);
         const fs::path target = HasGameData(executableDir) ? dir : dir.parent_path();
         return target.u8string() + static_cast<char>(fs::path::preferred_separator);
+    }
+
+    std::string ProgramPath(const std::string &dir, const char *name)
+    {
+#if defined(_WIN32)
+        return (ToPath(dir) / (std::string(name) + ".exe")).u8string();
+#else
+        return (ToPath(dir) / name).u8string();
+#endif
+    }
+
+    bool StartProgram(const std::string &path)
+    {
+        const char *args[] = {path.c_str(), NULL};
+        const SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+        SDL_Process *process = SDL_CreateProcessWithProperties(props);
+        SDL_DestroyProperties(props);
+        if (!process)
+            return false;
+        SDL_DestroyProcess(process);
+        return true;
     }
 
     bool HasGameData(const std::string &gameDir)

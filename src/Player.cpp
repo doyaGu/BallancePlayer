@@ -66,18 +66,34 @@ int main(int argc, char **argv)
     if (!utils::FileOrDirectoryExists(cmoPath.CStr()))
     {
         CLogger::Get().Error("No game data: %s is missing", cmoPath.CStr());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
-                                 userLayout ? "The game data is not installed yet. Open Ballance Installer from the "
-                                              "Ballance disk image and choose your original Ballance folder."
-#if defined(_WIN32)
-                                            : "The game data is not installed yet. Run BallanceInstaller.exe, next "
-                                              "to Player.exe, and choose your original Ballance folder.",
-#else
-                                            : "The game data is not installed yet. Run BallanceInstaller, next "
-                                              "to Player, and choose your original Ballance folder.",
-#endif
-                                 NULL);
-        return 1;
+        const std::string installer = gamedata::ProgramPath(runtimeBase.CStr(), "BallanceInstaller");
+        if (userLayout || !utils::FileOrDirectoryExists(installer.c_str()))
+        {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
+                                     userLayout ? "The game data is not installed yet. Open Ballance Installer from "
+                                                  "the Ballance disk image and choose your original Ballance folder."
+                                                : "The game data is not installed yet. Copy it from your original "
+                                                  "Ballance folder, as README.txt explains.",
+                                     NULL);
+            return 1;
+        }
+        const SDL_MessageBoxButtonData buttons[] = {
+            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install Game Data…"},
+            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
+        };
+        const SDL_MessageBoxData box = {
+            SDL_MESSAGEBOX_INFORMATION, NULL, "Ballance",
+            "The game data is not installed yet. Ballance Installer copies it from your original Ballance folder.",
+            2, buttons, NULL};
+        int button = 0;
+        SDL_ShowMessageBox(&box, &button);
+        if (button == 1 && !gamedata::StartProgram(installer))
+        {
+            CLogger::Get().Error("Failed to start %s: %s", installer.c_str(), SDL_GetError());
+            ShowErrorMessage("Failed to start Ballance Installer.");
+            return 1;
+        }
+        return 0;
     }
 
     VxInitializeMathEnvironment();
