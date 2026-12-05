@@ -70,8 +70,9 @@ int main(int argc, char **argv)
         if (userLayout || !utils::FileOrDirectoryExists(installer.c_str()))
         {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
-                                     userLayout ? "The game data is not installed yet. Open Ballance Installer from "
-                                                  "the Ballance disk image and choose your original Ballance folder."
+                                     userLayout ? "The game data is not installed yet. Open Ballance Installer, in "
+                                                  "Applications or on the Ballance disk image, and choose your "
+                                                  "original Ballance folder."
                                                 : "The game data is not installed yet. Copy it from your original "
                                                   "Ballance folder, as README.txt explains.",
                                      NULL);
