@@ -277,11 +277,25 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Player.ini"
         COMPONENT Runtime
 )
 
-# Ballance Installer, the app next to Ballance in the macOS disk image, imports
-# the original game's data. The disk image packaging takes it from the build tree.
-if (APPLE)
-    add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
-    target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
-    target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
-    target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)
+# Ballance Installer copies the original game's data to where the player reads
+# it. It ships in Bin next to the player; the macOS disk image wraps it in an
+# app of its own.
+add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
+target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
+target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
+target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)
+if (WIN32)
+    set(_installer_resource_file "${CMAKE_CURRENT_SOURCE_DIR}/Installer.rc")
+    set_source_files_properties("${_installer_resource_file}" PROPERTIES
+            COMPILE_DEFINITIONS "INSTALLER_ICON_PATH=\"${PLAYER_SOURCE_DIR}/Player.ico\"")
+    target_sources(BallanceInstaller PRIVATE "${_installer_resource_file}")
+    target_link_libraries(BallanceInstaller PRIVATE shell32)
+    set_target_properties(BallanceInstaller PROPERTIES WIN32_EXECUTABLE TRUE)
+    if (MSVC)
+        target_sources(BallanceInstaller PRIVATE Player.manifest)
+        target_link_options(BallanceInstaller PRIVATE "/ENTRY:mainCRTStartup")
+    endif ()
 endif ()
+install(TARGETS BallanceInstaller
+        RUNTIME DESTINATION Bin COMPONENT Runtime
+)

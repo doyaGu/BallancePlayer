@@ -59,19 +59,25 @@ int main(int argc, char **argv)
     if (runtimeConfig.verbose)
         CLogger::Get().SetLevel(CLogger::LEVEL_DEBUG);
 
-    if (userLayout)
+    // Point a player without the original game's data at Ballance Installer.
+    XString gameDir;
+    runtimeConfig.ResolvePath(eRootPath, gameDir, true);
+    XString cmoPath = utils::ResolvePathAgainstBase(gameDir.CStr(), runtimeConfig.GetPath(eCmoPath), false);
+    if (!utils::FileOrDirectoryExists(cmoPath.CStr()))
     {
-        XString gameDir;
-        runtimeConfig.ResolvePath(eRootPath, gameDir, true);
-        if (!gamedata::HasGameData(gameDir.CStr()))
-        {
-            CLogger::Get().Error("No game data in %s", gameDir.CStr());
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
-                                     "The game data is not installed yet. Open Ballance Installer from the "
-                                     "Ballance disk image and choose your original Ballance folder.",
-                                     NULL);
-            return 1;
-        }
+        CLogger::Get().Error("No game data: %s is missing", cmoPath.CStr());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
+                                 userLayout ? "The game data is not installed yet. Open Ballance Installer from the "
+                                              "Ballance disk image and choose your original Ballance folder."
+#if defined(_WIN32)
+                                            : "The game data is not installed yet. Run BallanceInstaller.exe, next "
+                                              "to Player.exe, and choose your original Ballance folder.",
+#else
+                                            : "The game data is not installed yet. Run BallanceInstaller, next "
+                                              "to Player, and choose your original Ballance folder.",
+#endif
+                                 NULL);
+        return 1;
     }
 
     VxInitializeMathEnvironment();

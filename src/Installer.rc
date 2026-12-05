@@ -1,0 +1,5 @@
+#ifndef INSTALLER_ICON_PATH
+#define INSTALLER_ICON_PATH "Player.ico"
+#endif
+
+1 ICON INSTALLER_ICON_PATH

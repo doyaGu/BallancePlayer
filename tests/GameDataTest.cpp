@@ -61,7 +61,6 @@ TEST_F(GameDataTest, ImportsOnlyGameItemsAndKeepsDatabaseBackup) {
     const fs::path source = root / "Ballance";
     const fs::path game = root / "User" / "Game";
     MakeOriginalGame(source);
-    Write(game / "stale.txt", "old");
 
     std::string error;
     ASSERT_TRUE(gamedata::ImportGameData(source.string(), game.string(), error)) << error;
@@ -71,9 +70,46 @@ TEST_F(GameDataTest, ImportsOnlyGameItemsAndKeepsDatabaseBackup) {
     EXPECT_EQ(Read(game / "Database.tdb"), "db");
     EXPECT_EQ(Read(game / "Database.tdb.original"), "db");
     EXPECT_FALSE(fs::exists(game / "Bin"));
-    EXPECT_FALSE(fs::exists(game / "stale.txt"));
-    EXPECT_FALSE(fs::exists(root / "User" / "Game.importing"));
+    EXPECT_FALSE(fs::exists(game / ".ballance-import"));
     EXPECT_TRUE(fs::exists(source / "base.cmo"));
+}
+
+TEST_F(GameDataTest, ReplacesGameItemsInAPackageAndKeepsItsRuntime) {
+    const fs::path source = root / "Ballance";
+    const fs::path package = root / "Package";
+    MakeOriginalGame(source);
+    Write(package / "Bin" / "Player.exe", "runtime");
+    Write(package / "README.txt", "readme");
+    Write(package / "Sounds" / "Old.wav", "old");
+    Write(package / "Database.tdb", "old db");
+
+    std::string error;
+    ASSERT_TRUE(gamedata::ImportGameData(source.string(), package.string(), error)) << error;
+    EXPECT_EQ(Read(package / "Bin" / "Player.exe"), "runtime");
+    EXPECT_EQ(Read(package / "README.txt"), "readme");
+    EXPECT_FALSE(fs::exists(package / "Sounds" / "Old.wav"));
+    EXPECT_EQ(Read(package / "Sounds" / "Hit.wav"), "hit");
+    EXPECT_EQ(Read(package / "Database.tdb"), "db");
+    EXPECT_EQ(Read(package / "Database.tdb.original"), "db");
+}
+
+TEST_F(GameDataTest, InstallsNextToThePlayerOrIntoTheUserFolder) {
+    const fs::path package = root / "Package";
+    fs::create_directories(package / "Bin");
+    const std::string bin = (package / "Bin").string() + "/";
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "")), package / "");
+
+    // A flat layout keeps the data next to the player.
+    Write(package / "Bin" / "base.cmo", "cmo");
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "")), package / "Bin" / "");
+
+    const fs::path app = root / "Ballance Installer.app" / "Contents" / "Resources";
+    fs::create_directories(app);
+    const std::string user = (root / "Support" / "Ballance").string() + "/";
+    EXPECT_TRUE(gamedata::IsInAppBundle(app.string()));
+    EXPECT_FALSE(gamedata::IsInAppBundle(bin));
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(app.string(), user)), fs::path(user) / "Game" / "");
+    EXPECT_EQ(gamedata::GetInstallDirectory(app.string(), ""), "");
 }
 
 TEST_F(GameDataTest, RefusesToImportTheGameFolderIntoItself) {

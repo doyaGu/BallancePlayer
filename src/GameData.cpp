@@ -1,6 +1,7 @@
 #include "GameData.h"
 
 #include <filesystem>
+#include <vector>
 #include <system_error>
 
 #include <SDL3/SDL_filesystem.h>
@@ -36,6 +37,25 @@ namespace gamedata
         return (ToPath(userDir) / "Game").u8string() + static_cast<char>(fs::path::preferred_separator);
     }
 
+    bool IsInAppBundle(const std::string &path)
+    {
+        for (fs::path dir = ToPath(path); dir.has_relative_path(); dir = dir.parent_path())
+        {
+            if (dir.filename() == "Contents" && dir.parent_path().extension() == ".app")
+                return true;
+        }
+        return false;
+    }
+
+    std::string GetInstallDirectory(const std::string &executableDir, const std::string &userDir)
+    {
+        if (IsInAppBundle(executableDir))
+            return userDir.empty() ? std::string() : GetGameDirectory(userDir);
+        const fs::path dir = ToPath(executableDir);
+        const fs::path target = HasGameData(executableDir) ? dir : dir.parent_path();
+        return target.u8string() + static_cast<char>(fs::path::preferred_separator);
+    }
+
     bool HasGameData(const std::string &gameDir)
     {
         std::error_code ec;
@@ -59,7 +79,7 @@ namespace gamedata
     {
         const fs::path source = ToPath(sourceDir);
         const fs::path target = ToPath(gameDir);
-        const fs::path staging = target.parent_path() / (target.filename().u8string() + ".importing");
+        const fs::path staging = target / ".ballance-import";
         std::error_code ec;
 
         if (fs::equivalent(source, target, ec))
@@ -68,38 +88,47 @@ namespace gamedata
             return false;
         }
 
-        // Copy into a staging folder first so a failed copy leaves no half-imported data.
+        // Copy everything into a staging folder first, so a failed copy
+        // leaves the installed data as it was.
         fs::remove_all(staging, ec);
         if (!fs::create_directories(staging, ec) && ec)
         {
-            error = ec.message();
+            error = target.u8string() + ": " + ec.message();
             return false;
         }
+        std::vector<fs::path> items;
         for (int i = 0; i < kItemCount; ++i)
         {
             const fs::path from = source / kItems[i];
             if (!fs::exists(from, ec))
                 continue;
-            fs::copy(from, staging / kItems[i],
-                     fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+            fs::copy(from, staging / kItems[i], fs::copy_options::recursive, ec);
             if (ec)
             {
                 error = std::string(kItems[i]) + ": " + ec.message();
                 fs::remove_all(staging, ec);
                 return false;
             }
+            items.push_back(kItems[i]);
         }
         if (fs::exists(staging / "Database.tdb", ec))
-            fs::copy_file(staging / "Database.tdb", staging / "Database.tdb.original", ec);
-
-        fs::remove_all(target, ec);
-        fs::rename(staging, target, ec);
-        if (ec)
         {
-            error = ec.message();
-            fs::remove_all(staging, ec);
-            return false;
+            fs::copy_file(staging / "Database.tdb", staging / "Database.tdb.original", ec);
+            items.push_back("Database.tdb.original");
         }
+
+        for (const fs::path &item : items)
+        {
+            fs::remove_all(target / item, ec);
+            fs::rename(staging / item, target / item, ec);
+            if (ec)
+            {
+                error = item.u8string() + ": " + ec.message();
+                fs::remove_all(staging, ec);
+                return false;
+            }
+        }
+        fs::remove_all(staging, ec);
         return true;
     }
 }
