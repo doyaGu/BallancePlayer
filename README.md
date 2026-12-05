@@ -36,13 +36,11 @@ The exact minimum OS version depends on the SDL3 package and compiler used for a
 
 ## Installation
 
-BallancePlayer supports both the original `Bin` layout and a flat layout. A Ballanced release archive contains a complete runtime tree, not only the Player executable.
+Players install BallancePlayer with a [Ballanced release](https://github.com/doyaGu/Ballanced/blob/sdl/README.md#installation): its setups and packages carry the complete runtime, and Ballance Installer copies the data of the original game. The player finds the game in one of two layouts.
 
-### Original `Bin` layout
+### `Bin` layout
 
-1. Extract the Ballanced release archive into the game root. The archive already contains `Bin/`, `RenderEngines/`, `Managers/`, `Plugins/`, and `BuildingBlocks/`.
-2. Keep game assets such as `base.cmo`, `Database.tdb`, `Sounds`, `Textures`, and `3D Entities` in that root.
-3. Launch `Bin\Player.exe` on Windows or `Bin/Player` on Linux and macOS.
+The player runs from `Bin/`, and the game root is the folder above it: `base.cmo`, `Database.tdb`, `3D Entities`, `Sounds`, `Text`, and `Textures` sit there, next to `Bin/`. Ballanced's Windows and Linux packages use this layout. On macOS, `Ballance.app` reads the game data from `~/Library/Application Support/Ballance/Game`.
 
 ### Flat layout
 

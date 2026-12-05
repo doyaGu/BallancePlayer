@@ -36,13 +36,11 @@ BallancePlayer 目前随 Ballanced 运行时持续构建以下目标：
 
 ## 安装说明
 
-BallancePlayer 支持原版 `Bin` 布局和扁平布局。Ballanced 发布压缩包包含完整运行时目录，而不只是 Player 可执行文件。
+玩家应通过 [Ballanced 发布版](https://github.com/doyaGu/Ballanced/blob/sdl/README.md#installation) 安装 BallancePlayer：其安装程序和压缩包包含完整运行时，并由 Ballance Installer 从原版游戏复制游戏数据。Player 支持以下两种布局。
 
 ### 原版 `Bin` 布局
 
-1. 将 Ballanced 发布压缩包解压到游戏根目录；压缩包已经包含 `Bin/`、`RenderEngines/`、`Managers/`、`Plugins/` 和 `BuildingBlocks/`。
-2. 保持 `base.cmo`、`Database.tdb`、`Sounds`、`Textures`、`3D Entities` 等资源位于该根目录。
-3. Windows 运行 `Bin\Player.exe`，Linux 和 macOS 运行 `Bin/Player`。
+Player 位于 `Bin/` 中，游戏根目录是其上一级目录：`base.cmo`、`Database.tdb`、`3D Entities`、`Sounds`、`Text` 和 `Textures` 位于该目录，与 `Bin/` 并列。Ballanced 的 Windows 和 Linux 包使用这种布局。在 macOS 上，`Ballance.app` 从 `~/Library/Application Support/Ballance/Game` 读取游戏数据。
 
 ### 扁平布局
 

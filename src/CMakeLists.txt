@@ -278,8 +278,8 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Player.ini"
 )
 
 # Ballance Installer copies the original game's data to where the player reads
-# it. It ships in Bin next to the player; the macOS disk image wraps it in an
-# app of its own.
+# it. It ships in Bin next to the player; on macOS it becomes an app of its own
+# next to Ballance.app.
 add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
 target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
 target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
