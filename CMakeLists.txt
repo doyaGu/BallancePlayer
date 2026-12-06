@@ -235,6 +235,10 @@ endif ()
 set(PLAYER_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/include" CACHE INTERNAL "")
 set(PLAYER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/src" CACHE INTERNAL "")
 
+if (MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif ()
+
 add_subdirectory(src)
 
 option(PLAYER_BUILD_TESTS "Build Player configuration and option tests" ${PLAYER_IS_TOP_LEVEL})
