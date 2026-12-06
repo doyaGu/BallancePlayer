@@ -16,6 +16,7 @@
 #include "Logger.h"
 #include "PlayerSdlShortcuts.h"
 #include "Utils.h"
+#include "UserLayout.h"
 #include "InterfaceManager.h"
 #include "VxUserConfig.h"
 
@@ -143,6 +144,24 @@ static bool ParsePluginsFromExecutableDirectory(CKPluginManager *pluginManager)
 
     pluginManager->ParsePlugins(ToCKString(path.CStr()));
     return true;
+}
+
+// In the macOS app the engine modules come from the signed bundle. Modules that
+// mods such as BML+ add go into the per-user game folder instead, which is
+// writable and leaves the bundle's signature intact.
+static void ParseGameFolderModules(const CGameConfig &config, CKPluginManager *pluginManager, const char *folder)
+{
+    XString root;
+    if (!userlayout::IsBundleWithoutGameData(config.GetRuntimeBasePath()) ||
+        !ResolveRuntimePath(config, eRootPath, root, true))
+        return;
+
+    const XString path = utils::JoinPath(root.CStr(), folder, true);
+    if (!utils::DirectoryExists(path.CStr()))
+        return;
+
+    CLogger::Get().Debug("Loading %s from %s", folder, path.CStr());
+    pluginManager->ParsePlugins(ToCKString(path.CStr()));
 }
 
 static bool AddPathIfMissing(CKPathManager *pathManager, int category, const char *path)
@@ -1013,6 +1032,7 @@ bool CGamePlayer::LoadManagers(CKPluginManager *pluginManager)
         CLogger::Get().Error("Managers parse error.");
         return false;
     }
+    ParseGameFolderModules(m_Config, pluginManager, "Managers");
 
     CLogger::Get().Debug("Managers loaded.");
 
@@ -1043,6 +1063,7 @@ bool CGamePlayer::LoadBuildingBlocks(CKPluginManager *pluginManager)
         CLogger::Get().Error("Behaviors parse error.");
         return false;
     }
+    ParseGameFolderModules(m_Config, pluginManager, "BuildingBlocks");
 
     CLogger::Get().Debug("Building blocks loaded.");
 
