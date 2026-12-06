@@ -66,7 +66,7 @@ int main(int argc, char **argv)
     if (!utils::FileOrDirectoryExists(cmoPath.CStr()))
     {
         CLogger::Get().Error("No game data: %s is missing", cmoPath.CStr());
-        const std::string installer = gamedata::ProgramPath(runtimeBase.CStr(), "BallanceInstaller");
+        const std::string installer = gamedata::ProgramPath(runtimeBase.CStr(), "Installer");
         if (userLayout || !utils::FileOrDirectoryExists(installer.c_str()))
         {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",

@@ -284,6 +284,8 @@ add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
 target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
 target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
 target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)
+# Bin/Installer next to Bin/Player.
+set_target_properties(BallanceInstaller PROPERTIES OUTPUT_NAME Installer)
 if (WIN32)
     set(_installer_resource_file "${CMAKE_CURRENT_SOURCE_DIR}/Installer.rc")
     set_source_files_properties("${_installer_resource_file}" PROPERTIES

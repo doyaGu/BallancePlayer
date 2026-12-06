@@ -2,9 +2,9 @@
 // it: next to the Bin folder of a Windows or Linux package, or into the user's
 // Ballance folder for the macOS app.
 //
-//   BallanceInstaller             asks for the original game folder
-//   BallanceInstaller <folder>    installs from <folder> without dialogs
-//   BallanceInstaller --check     prints its name; release checks use it
+//   Installer             asks for the original game folder
+//   Installer <folder>    installs from <folder> without dialogs
+//   Installer --check     prints its name; release checks use it
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -111,7 +111,7 @@ static bool Install(const std::string &gameDir, const std::string &playerPath)
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to show the folder dialog: %s", source.c_str());
             Ask(SDL_MESSAGEBOX_ERROR,
                 "No folder dialog could be opened: " + source +
-                    "\n\nRun BallanceInstaller from a terminal with the folder of your original Ballance "
+                    "\n\nRun Installer from a terminal with the folder of your original Ballance "
                     "installation as its argument instead.",
                 "OK", NULL);
             return false;
@@ -224,7 +224,7 @@ int main(int argc, char **argv)
     const std::string gameDir = executableDir.empty() ? std::string()
                                                       : gamedata::GetInstallDirectory(executableDir, userDir);
     const char *const failure = bundle ? "Failed to create the Ballance folder in Application Support."
-                                       : "Failed to find the folder of BallanceInstaller.";
+                                       : "Failed to find the folder that Installer runs from.";
 
     if (argc > 1)
     {
