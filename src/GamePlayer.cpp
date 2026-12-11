@@ -290,29 +290,63 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
 
     // The application owns its persistent configuration identity and override.
     if (!VxSetUserConfigProfile("Ballance", "BALLANCE_USER_CONFIG_HOME"))
-        return false;
-
-    m_Config = runtimeConfig;
-    m_PersistentConfig = persistentConfig;
-
-    if (!InitWindow())
     {
-        CLogger::Get().Error("Failed to initialize window!");
-        ShutdownWindow();
+        m_StartupError = "Failed to initialize the configuration directory.";
         return false;
     }
+
+    m_PersistentConfig = persistentConfig;
+    const bool automatic = runtimeConfig.rasterizer.Compare("auto") == 0;
+    std::string choice = automatic ? (strcmp(PLAYER_DEFAULT_RASTERIZER, "opengl") == 0 ? "opengl" : "sdlgpu")
+                                   : (runtimeConfig.rasterizer.IsEmpty() ? "" : runtimeConfig.rasterizer.CStr());
+    m_StartupError.clear();
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        m_Config = runtimeConfig;
+        m_Config.rasterizer = choice.c_str();
+        SDL_ClearError();
+        Startup result = StartGraphics();
+        if (result == Startup::Ready)
+        {
+            m_StartupError.clear();
+            return true;
+        }
+        const std::string detail = SDL_GetError();
+        Shutdown();
+        if (result == Startup::NumericGL)
+        {
+            // The numeric compatibility list is only known after enumeration.
+            choice = "opengl";
+            continue;
+        }
+        if (!m_StartupError.empty()) m_StartupError += "\n";
+        m_StartupError += choice.empty() ? "Selected driver" : choice;
+        m_StartupError += ": ";
+        m_StartupError += detail.empty() ? "Initialization failed" : detail;
+        const bool graphicsFailure = result == Startup::NoDriver || result == Startup::NoContext;
+        if (!automatic || !graphicsFailure || choice != "sdlgpu")
+        {
+            if (graphicsFailure && !automatic && choice == "sdlgpu")
+                m_StartupError += "\nTry --rasterizer auto or --rasterizer opengl.";
+            break;
+        }
+        CLogger::Get().Warn("%s. Retrying with OpenGL.", m_StartupError.c_str());
+        choice = "opengl";
+    }
+    CLogger::Get().Error("%s", m_StartupError.c_str());
+    return false;
+}
+
+CGamePlayer::Startup CGamePlayer::StartGraphics()
+{
+    if (!InitWindow()) return Startup::Failed;
     if (!InitEngine(m_MainWindow))
     {
-        CLogger::Get().Error("Failed to initialize CK Engine!");
-        return false;
+        SDL_SetError("Engine startup failed. See the player log for details.");
+        return Startup::Failed;
     }
-
-    if (!InitDriver())
-    {
-        CLogger::Get().Error("Failed to initialize Render Driver!");
-        Shutdown();
-        return false;
-    }
+    Startup driver = InitDriver();
+    if (driver != Startup::Ready) return driver;
 
     CKRECT rc;
     VxGetClientRect(m_MainWindow, &rc);
@@ -326,11 +360,13 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     int renderHeight = m_Config.height;
     GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, renderWidth, renderHeight);
     CKRECT rect = {0, 0, renderWidth, renderHeight};
+    SDL_ClearError();
     m_RenderContext = m_RenderManager->CreateRenderContext(handle, m_Config.driver, &rect, FALSE, m_Config.bpp);
     if (!m_RenderContext)
     {
-        CLogger::Get().Error("Failed to create Render Context!");
-        return false;
+        if (!*SDL_GetError()) SDL_SetError("Graphics context creation failed (driver %d, %dx%d)",
+                                          m_Config.driver, renderWidth, renderHeight);
+        return Startup::NoContext;
     }
 
     CLogger::Get().Debug("Render Context created.");
@@ -345,7 +381,7 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     }
 
     m_State = eReady;
-    return true;
+    return Startup::Ready;
 }
 
 bool CGamePlayer::Load(const char *filename)
@@ -598,9 +634,23 @@ bool CGamePlayer::InitWindow()
         return false;
     }
 
+    m_VideoInitialized = true;
     m_Config.childWindowRendering = false;
 
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (m_Config.rasterizer.Compare("opengl") == 0)
+    {
+        flags |= SDL_WINDOW_OPENGL;
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#ifdef __APPLE__
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#else
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
+    }
     if (m_Config.borderless)
         flags = (SDL_WindowFlags)(flags | SDL_WINDOW_BORDERLESS);
     if (m_Config.fullscreen)
@@ -610,7 +660,6 @@ bool CGamePlayer::InitWindow()
     if (!m_SdlWindow)
     {
         CLogger::Get().Error("Failed to create SDL window: %s", SDL_GetError());
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return false;
     }
 
@@ -637,7 +686,8 @@ bool CGamePlayer::InitWindow()
 
 void CGamePlayer::ShutdownWindow()
 {
-    if (m_Config.fullscreen)
+    if (!m_VideoInitialized) return;
+    if (m_SdlWindow && m_Config.fullscreen)
         RestoreDisplayMode();
 
     if (m_SdlWindow)
@@ -648,8 +698,8 @@ void CGamePlayer::ShutdownWindow()
     m_MainWindow = NULL;
     m_RenderWindow = NULL;
 
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
-    return;
+    SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+    m_VideoInitialized = false;
 }
 
 bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
@@ -687,7 +737,8 @@ bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
     if (res != CK_OK)
     {
         CLogger::Get().Error("Failed to initialize CK Engine.");
-        ShutdownEngine();
+        if (m_CKContext) ShutdownEngine();
+        else CKShutdown();
         return false;
     }
 
@@ -739,13 +790,13 @@ void CGamePlayer::ShutdownEngine()
     }
 }
 
-bool CGamePlayer::InitDriver()
+CGamePlayer::Startup CGamePlayer::InitDriver()
 {
     int driverCount = m_RenderManager->GetRenderDriverCount();
     if (driverCount == 0)
     {
-        CLogger::Get().Error("No render driver found.");
-        return false;
+        SDL_SetError("No render driver found");
+        return Startup::NoDriver;
     }
 
     if (driverCount == 1)
@@ -757,7 +808,32 @@ bool CGamePlayer::InitDriver()
         CLogger::Get().Debug("Found %d render drivers", driverCount);
     }
 
-    if (!m_Config.rasterizer.IsEmpty())
+    if (m_Config.rasterizer.IsEmpty())
+    {
+        // Keep every existing driver, including NULL, ahead of newly added GL.
+        int index = 0;
+        int selected = -1;
+        for (int gl = 0; gl < 2; ++gl)
+        {
+            for (int i = 0; i < driverCount; ++i)
+            {
+                auto *candidate = m_RenderManager->GetRenderDriverDescription(i);
+                if (!candidate) continue;
+                const char *name = playeroptions::RasterizerNameForDriver(candidate->DriverDesc);
+                if ((strcmp(name, "opengl") == 0) != (gl != 0)) continue;
+                if (index++ != m_Config.driver) continue;
+                if (gl) return Startup::NumericGL;
+                selected = i;
+            }
+        }
+        if (selected < 0)
+        {
+            SDL_SetError("No render driver at index %d", m_Config.driver);
+            return Startup::NoDriver;
+        }
+        m_Config.driver = selected;
+    }
+    else
     {
         m_Config.driver = -1;
         for (int i = 0; i < driverCount; ++i)
@@ -771,8 +847,8 @@ bool CGamePlayer::InitDriver()
         }
         if (m_Config.driver < 0)
         {
-            CLogger::Get().Error("Requested rasterizer '%s' is unavailable.", m_Config.rasterizer.CStr());
-            return false;
+            SDL_SetError("Requested rasterizer is unavailable");
+            return Startup::NoDriver;
         }
         CLogger::Get().Info("Selected rasterizer: %s (driver %d)", m_Config.rasterizer.CStr(), m_Config.driver);
     }
@@ -809,7 +885,7 @@ bool CGamePlayer::InitDriver()
         if (!drDesc)
         {
             CLogger::Get().Error("Unable to find driver %d", m_Config.driver);
-            return false;
+            return Startup::Failed;
         }
     }
 
@@ -840,13 +916,13 @@ bool CGamePlayer::InitDriver()
         if (m_Config.screenMode == -1)
         {
             CLogger::Get().Error("Unable to find screen mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
-            return false;
+            return Startup::Failed;
         }
     }
 
     CLogger::Get().Debug("Screen Mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
 
-    return true;
+    return Startup::Ready;
 }
 
 bool CGamePlayer::FinishLoad(const char *filename, const char *resolvedFile)
@@ -1381,7 +1457,6 @@ bool CGamePlayer::GetDisplayMode(int &width, int &height, int &bpp, int driver, 
 
 void CGamePlayer::SetDefaultValuesForDriver()
 {
-    m_Config.driver = 0;
     m_Config.width = PLAYER_DEFAULT_WIDTH;
     m_Config.height = PLAYER_DEFAULT_HEIGHT;
     m_Config.bpp = PLAYER_DEFAULT_BPP;
@@ -1390,7 +1465,7 @@ void CGamePlayer::SetDefaultValuesForDriver()
 
 void CGamePlayer::SyncPersistentDisplayConfig()
 {
-    m_PersistentConfig.driver = m_Config.driver;
+    // Keep the configured selector. Runtime driver indices depend on plugin order.
     m_PersistentConfig.width = m_Config.width;
     m_PersistentConfig.height = m_Config.height;
     m_PersistentConfig.bpp = m_Config.bpp;

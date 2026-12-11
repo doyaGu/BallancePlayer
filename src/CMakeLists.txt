@@ -14,8 +14,12 @@ set_property(GLOBAL PROPERTY PLAYER_REQUIRED_RUNTIME_MODULES "${_player_required
 
 # The default rasterizer follows the providers in this build. The generated
 # configuration header and the installed Player.ini share this value.
-if (TARGET CKSdlGpuRasterizer)
+if (TARGET CKSdlGpuRasterizer AND TARGET CKGLRasterizer)
+    set(_player_default_rasterizer "auto")
+elseif (TARGET CKSdlGpuRasterizer)
     set(_player_default_rasterizer "sdlgpu")
+elseif (TARGET CKGLRasterizer)
+    set(_player_default_rasterizer "opengl")
 else ()
     set(_player_default_rasterizer "null")
 endif ()

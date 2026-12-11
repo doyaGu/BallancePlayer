@@ -176,7 +176,7 @@ Player[.exe] [OPTIONS]
 ```
 - `--verbose`: Enable verbose logging.
 - `-m`, `--manual-setup`: Always show the setup dialog box at startup.
-- `--rasterizer <name>`: Select `sdlgpu` or `null`. SDL_gpu is the default when built; NULL-only builds use NULL. The compiled default and staged configuration use the same selection. A configuration that selects the retired `bgfx` uses the default instead. A legacy INI containing only `Graphics.Driver` still selects that numeric driver. Command-line selection takes priority; combining `--rasterizer` with `--video-driver` is an error.
+- `--rasterizer auto|sdlgpu|opengl|null` selects the graphics driver for this run. Dual builds default to `auto`, which tries SDL_GPU first and retries OpenGL once if the driver or graphics context is unavailable before game loading. Explicit names are strict. OpenGL requires desktop 3.3 Core or macOS 4.1 Core. Single-backend builds default to the compiled renderer. NULL is available for diagnostics. Legacy `Graphics.Driver` numbers retain their order with GL appended. The retired `bgfx` setting uses the compiled default. Choose either this option or `--video-driver`.
 - `-v <driver>`, `--video-driver <driver>`: Set the graphics card driver ID.
 - `-b <bpp>`, `--bpp <bpp>`: Set the bits per pixel (32 or 16).
 - `-w <width>`, `--width <width>`: Set the screen width.

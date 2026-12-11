@@ -4,6 +4,7 @@
 #include "CKAll.h"
 
 #include "GameConfig.h"
+#include <string>
 
 struct SDL_Window;
 
@@ -26,6 +27,7 @@ public:
     void Process();
     void Render();
     void Shutdown();
+    const char *GetStartupError() const { return m_StartupError.c_str(); }
 
     void Play();
     void Pause();
@@ -50,13 +52,15 @@ private:
     CGamePlayer(const CGamePlayer &);
     CGamePlayer &operator=(const CGamePlayer &);
 
+    enum class Startup { Ready, Failed, NoDriver, NoContext, NumericGL };
+    Startup StartGraphics();
     bool InitWindow();
     void ShutdownWindow();
 
     bool InitEngine(WIN_HANDLE mainWindow);
     void ShutdownEngine();
 
-    bool InitDriver();
+    Startup InitDriver();
 
     bool FinishLoad(const char *filename, const char *resolvedFile);
     void ReportMissingGuids(CKFile *file, const char *resolvedFile);
@@ -135,6 +139,8 @@ private:
     bool m_AltF4ShortcutDown;
     CGameConfig m_Config;
     CGameConfig m_PersistentConfig;
+    std::string m_StartupError;
+    bool m_VideoInitialized = false;
 };
 
 #endif /* PLAYER_GAMEPLAYER_H */

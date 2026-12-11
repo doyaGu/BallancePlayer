@@ -149,7 +149,8 @@ namespace playeroptions
 
     bool IsRasterizerName(const char *name)
     {
-        return OptionNameEquals(name, "sdlgpu") || OptionNameEquals(name, "null");
+        return OptionNameEquals(name, "auto") || OptionNameEquals(name, "sdlgpu") ||
+               OptionNameEquals(name, "opengl") || OptionNameEquals(name, "null");
     }
 
     const char *RasterizerNameForDriver(const char *description)
@@ -157,6 +158,8 @@ namespace playeroptions
         // Driver descriptions registered by the RenderEngine rasterizers.
         if (OptionNameEquals(description, "SDL_gpu Driver"))
             return "sdlgpu";
+        if (OptionNameEquals(description, "OpenGL Driver"))
+            return "opengl";
         if (OptionNameEquals(description, "NULL Rasterizer"))
             return "null";
         return "";

@@ -49,7 +49,7 @@ int main(int argc, char **argv)
     if (!playeroptions::ApplyRuntimeOptions(runtimeConfig, parser))
     {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Invalid rasterizer selection: use --rasterizer sdlgpu|null or --video-driver N; "
+                     "Invalid rasterizer selection: use --rasterizer auto|sdlgpu|opengl|null or --video-driver N; "
                      "the two selectors are mutually exclusive.");
         return 2;
     }
@@ -103,7 +103,7 @@ int main(int argc, char **argv)
     if (!player.Init(runtimeConfig, persistentConfig))
     {
         CLogger::Get().Error("Failed to initialize player!");
-        ShowErrorMessage("Failed to initialize player!");
+        ShowErrorMessage(player.GetStartupError());
         return -1;
     }
 

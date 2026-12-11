@@ -279,6 +279,16 @@ TEST(PlayerOptionsTest, NamedRasterizerOverridesConfig) {
     EXPECT_STREQ(config.rasterizer.CStr(), "sdlgpu");
 }
 
+TEST(PlayerOptionsTest, SupportsAutomaticAndOpenGLSelection) {
+    for (const char *name : {"auto", "opengl"}) {
+        CGameConfig config;
+        std::string command = std::string("--rasterizer ") + name;
+        CmdlineParser parser(command.c_str());
+        ASSERT_TRUE(playeroptions::ApplyConfigOptions(config, parser));
+        EXPECT_STREQ(config.rasterizer.CStr(), name);
+    }
+}
+
 TEST(PlayerOptionsTest, NumericDriverOverridesNamedConfig) {
     CGameConfig config;
     config.rasterizer = "sdlgpu";
@@ -299,6 +309,7 @@ TEST(PlayerOptionsTest, RejectsConflictingAndInvalidRasterizerSelectors) {
 }
 
 TEST(PlayerOptionsTest, StableRasterizerNamesMatchRegisteredDrivers) {
+    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("OpenGL Driver"), "opengl");
     EXPECT_STREQ(playeroptions::RasterizerNameForDriver("SDL_gpu Driver"), "sdlgpu");
     EXPECT_STREQ(playeroptions::RasterizerNameForDriver("bgfx Driver"), "");
     EXPECT_STREQ(playeroptions::RasterizerNameForDriver("NULL Rasterizer"), "null");

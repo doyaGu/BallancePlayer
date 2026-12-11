@@ -333,7 +333,15 @@ _player_declare_static_module(TT_Toolbox_RT
         GET_INFO CKGet_TT_Toolbox_PluginInfo
         REGISTER_DECLARATIONS Register_TT_Toolbox_BehaviorDeclarations
 )
-if (NOT DEFINED CKRE_BUILD_SDL_GPU_RASTERIZER OR CKRE_BUILD_SDL_GPU_RASTERIZER)
+if (TARGET CKGLRasterizer)
+    _player_declare_static_module(CKGLRasterizer
+            RUNTIME_TARGET CKGLRasterizer
+            STATIC_TARGET CKGLRasterizerStatic
+            COMPILE_DEFINITION BALLANCE_STATIC_HAVE_CKGLRASTERIZER
+            LINK_ONLY
+    )
+endif ()
+if (TARGET CKSdlGpuRasterizer)
     _player_declare_static_module(CKSdlGpuRasterizer
             RUNTIME_TARGET CKSdlGpuRasterizer
             STATIC_TARGET CKSdlGpuRasterizerStatic
