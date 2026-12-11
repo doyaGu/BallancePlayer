@@ -12,7 +12,6 @@ namespace playeroptions
     bool ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser);
 
     bool IsRasterizerName(const char *name);
-    const char *RasterizerNameForDriver(const char *description);
     int GetConfigOptionCount();
     int GetPathOptionCount();
     bool HasConfigOption(const char *longopt, char shortopt);

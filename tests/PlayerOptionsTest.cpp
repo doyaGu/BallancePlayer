@@ -308,10 +308,9 @@ TEST(PlayerOptionsTest, RejectsConflictingAndInvalidRasterizerSelectors) {
     }
 }
 
-TEST(PlayerOptionsTest, StableRasterizerNamesMatchRegisteredDrivers) {
-    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("OpenGL Driver"), "opengl");
-    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("SDL_gpu Driver"), "sdlgpu");
-    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("bgfx Driver"), "");
-    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("NULL Rasterizer"), "null");
-    EXPECT_STREQ(playeroptions::RasterizerNameForDriver("unrelated"), "");
+TEST(PlayerOptionsTest, RasterizerSelectorsAreIndependentOfDisplayLabels) {
+    for (const char *name : {"sdlgpu", "opengl", "null", "auto"})
+        EXPECT_TRUE(playeroptions::IsRasterizerName(name)) << name;
+    for (const char *label : {"OpenGL Driver", "SDL_gpu Driver", "NULL Rasterizer", "unrelated"})
+        EXPECT_FALSE(playeroptions::IsRasterizerName(label)) << label;
 }

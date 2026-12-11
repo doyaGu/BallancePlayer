@@ -819,8 +819,7 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
             {
                 auto *candidate = m_RenderManager->GetRenderDriverDescription(i);
                 if (!candidate) continue;
-                const char *name = playeroptions::RasterizerNameForDriver(candidate->DriverDesc);
-                if ((strcmp(name, "opengl") == 0) != (gl != 0)) continue;
+                if ((candidate->Caps2D.Family == CKRST_OPENGL) != (gl != 0)) continue;
                 if (index++ != m_Config.driver) continue;
                 if (gl) return Startup::NumericGL;
                 selected = i;
@@ -839,7 +838,7 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
         for (int i = 0; i < driverCount; ++i)
         {
             VxDriverDesc *candidate = m_RenderManager->GetRenderDriverDescription(i);
-            if (candidate && m_Config.rasterizer.Compare(playeroptions::RasterizerNameForDriver(candidate->DriverDesc)) == 0)
+            if (candidate && m_Config.rasterizer.Compare(candidate->DriverName) == 0)
             {
                 m_Config.driver = i;
                 break;

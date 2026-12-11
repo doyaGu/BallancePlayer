@@ -4,6 +4,7 @@
 #include "ScriptUtils.h"
 #include "InterfaceManager.h"
 #include "GameConfig.h"
+#include "PlayerOptions.h"
 #include "Utils.h"
 
 static bool PatchReplacePathRoot(CKBehavior *defaultLevel, const char *resolvedFile)
@@ -132,7 +133,9 @@ static int ListDriver(const CKBehaviorContext &behcontext)
         VxDriverDesc *drDesc = context->GetRenderManager()->GetRenderDriverDescription(i);
         drivers->InsertRow();
 #if CKVERSION == 0x13022002
-        drivers->SetElementStringValue(i, 0, drDesc->DriverName);
+        // The game lists display labels, while DriverName holds the selector.
+        drivers->SetElementStringValue(i, 0, playeroptions::IsRasterizerName(drDesc->DriverName)
+            ? drDesc->DriverDesc : drDesc->DriverName);
 #else
         drivers->SetElementStringValue(i, 0, drDesc->DriverName.Str());
 #endif

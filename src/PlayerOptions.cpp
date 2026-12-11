@@ -153,18 +153,6 @@ namespace playeroptions
                OptionNameEquals(name, "opengl") || OptionNameEquals(name, "null");
     }
 
-    const char *RasterizerNameForDriver(const char *description)
-    {
-        // Driver descriptions registered by the RenderEngine rasterizers.
-        if (OptionNameEquals(description, "SDL_gpu Driver"))
-            return "sdlgpu";
-        if (OptionNameEquals(description, "OpenGL Driver"))
-            return "opengl";
-        if (OptionNameEquals(description, "NULL Rasterizer"))
-            return "null";
-        return "";
-    }
-
     bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser)
     {
         bool numeric = false;
