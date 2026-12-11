@@ -1,6 +1,5 @@
-// Ballance Installer copies the original game's data to where Ballance reads
-// it: next to the Bin folder of a Windows or Linux package, or into the user's
-// Ballance folder for the macOS app.
+// Ballance Installer copies the game's data next to Bin in a portable package,
+// or into the user's Ballance folder for the macOS app and Linux AppImage.
 //
 //   Installer             asks for the original game folder
 //   Installer <folder>    installs from <folder> without dialogs
@@ -219,11 +218,11 @@ int main(int argc, char **argv)
 
     const char *base = SDL_GetBasePath();
     const std::string executableDir = base ? base : "";
-    const bool bundle = gamedata::IsInAppBundle(executableDir);
+    const bool bundle = gamedata::IsInAppBundle(executableDir) || gamedata::IsInAppImage(executableDir);
     const std::string userDir = bundle ? gamedata::GetUserDirectory() : std::string();
     const std::string gameDir = executableDir.empty() ? std::string()
                                                       : gamedata::GetInstallDirectory(executableDir, userDir);
-    const char *const failure = bundle ? "Failed to create the Ballance folder in Application Support."
+    const char *const failure = bundle ? "Failed to create the per-user Ballance folder."
                                        : "Failed to find the folder that Installer runs from.";
 
     if (argc > 1)

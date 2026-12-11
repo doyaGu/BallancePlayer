@@ -49,9 +49,20 @@ namespace gamedata
         return false;
     }
 
+    bool IsInAppImage(const std::string &executableDir)
+    {
+#if defined(__linux__)
+        const char *appDir = SDL_getenv("APPDIR");
+        return appDir && appDir[0] == '/' && ToPath(executableDir) == ToPath(appDir) / "usr" / "Bin";
+#else
+        (void)executableDir;
+        return false;
+#endif
+    }
+
     std::string GetInstallDirectory(const std::string &executableDir, const std::string &userDir)
     {
-        if (IsInAppBundle(executableDir))
+        if (IsInAppBundle(executableDir) || IsInAppImage(executableDir))
             return userDir.empty() ? std::string() : GetGameDirectory(userDir);
         const fs::path dir = ToPath(executableDir);
         const fs::path target = HasGameData(executableDir) ? dir : dir.parent_path();
@@ -67,18 +78,19 @@ namespace gamedata
 #endif
     }
 
-    bool StartProgram(const std::string &path)
+    bool StartProgram(const std::string &path, bool wait)
     {
         const char *args[] = {path.c_str(), NULL};
         const SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
-        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, !wait);
         SDL_Process *process = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         if (!process)
             return false;
+        const bool started = !wait || SDL_WaitProcess(process, true, NULL);
         SDL_DestroyProcess(process);
-        return true;
+        return started;
     }
 
     bool HasGameData(const std::string &gameDir)

@@ -16,7 +16,7 @@ namespace userlayout
         return fs::u8path(utils::WithoutTrailingPathSeparator(path ? path : "").CStr());
     }
 
-    bool IsBundleWithoutGameData(const char *runtimeBase)
+    bool UsesUserData(const char *runtimeBase)
     {
 #if defined(__APPLE__)
         const fs::path resources = ToPath(runtimeBase);
@@ -25,21 +25,23 @@ namespace userlayout
         return resources.filename() == "Resources" && contents.filename() == "Contents" &&
                fs::is_directory(contents / "MacOS", ec) && !fs::exists(resources / "base.cmo", ec);
 #else
-        (void)runtimeBase;
-        return false;
+        return gamedata::IsInAppImage(runtimeBase);
 #endif
     }
 
     void Apply(CGameConfig &config, const char *runtimeBase, const char *userDir)
     {
         const std::string gameDir = gamedata::GetGameDirectory(userDir);
+        const std::string modules = gamedata::IsInAppImage(runtimeBase)
+                                        ? ToPath(runtimeBase).parent_path().u8string()
+                                        : runtimeBase;
         config.SetPath(eConfigPath, utils::JoinPath(userDir, "Player.ini").CStr());
         config.SetPath(eLogPath, utils::JoinPath(userDir, "Player.log").CStr());
         config.SetPath(eRootPath, gameDir.c_str());
-        config.SetPath(ePluginPath, utils::JoinPath(runtimeBase, "Plugins", true).CStr());
-        config.SetPath(eRenderEnginePath, utils::JoinPath(runtimeBase, "RenderEngines", true).CStr());
-        config.SetPath(eManagerPath, utils::JoinPath(runtimeBase, "Managers", true).CStr());
-        config.SetPath(eBuildingBlockPath, utils::JoinPath(runtimeBase, "BuildingBlocks", true).CStr());
+        config.SetPath(ePluginPath, utils::JoinPath(modules.c_str(), "Plugins", true).CStr());
+        config.SetPath(eRenderEnginePath, utils::JoinPath(modules.c_str(), "RenderEngines", true).CStr());
+        config.SetPath(eManagerPath, utils::JoinPath(modules.c_str(), "Managers", true).CStr());
+        config.SetPath(eBuildingBlockPath, utils::JoinPath(modules.c_str(), "BuildingBlocks", true).CStr());
         config.SetPath(eSoundPath, utils::JoinPath(gameDir.c_str(), "Sounds", true).CStr());
         config.SetPath(eBitmapPath, utils::JoinPath(gameDir.c_str(), "Textures", true).CStr());
         config.SetPath(eDataPath, gameDir.c_str());

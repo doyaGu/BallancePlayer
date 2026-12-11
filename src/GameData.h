@@ -6,7 +6,7 @@
 
 // The game data folder, which Ballance Installer fills from the player's
 // original Ballance copy: the package folder next to Bin on Windows and Linux,
-// and the per-user folder that the macOS Ballance app reads.
+// and the per-user folder that the macOS app and Linux AppImage read.
 namespace gamedata
 {
     // The files and folders of the original game that the player needs.
@@ -23,6 +23,9 @@ namespace gamedata
     // True when path lies inside a macOS .app bundle.
     bool IsInAppBundle(const std::string &path);
 
+    // True when this executable is in the Linux AppImage's AppDir.
+    bool IsInAppImage(const std::string &executableDir);
+
     // Where an installer in executableDir installs the game data: the user's
     // game folder for an app bundle, else the folder the player next to it
     // reads, which is executableDir itself when it holds base.cmo and its
@@ -38,8 +41,8 @@ namespace gamedata
     // The path of a program named name in dir, with .exe on Windows.
     std::string ProgramPath(const std::string &dir, const char *name);
 
-    // Starts the program at path in the background, without waiting for it.
-    bool StartProgram(const std::string &path);
+    // Wait for the program when it shares the AppImage's mounted files.
+    bool StartProgram(const std::string &path, bool wait = false);
 
     // Copies the items of sourceDir into gameDir, replacing those items and
     // leaving everything else in gameDir alone, and keeps Database.tdb.original

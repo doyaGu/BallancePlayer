@@ -146,13 +146,11 @@ static bool ParsePluginsFromExecutableDirectory(CKPluginManager *pluginManager)
     return true;
 }
 
-// In the macOS app the engine modules come from the signed bundle. Modules that
-// mods such as BML+ add go into the per-user game folder instead, which is
-// writable and leaves the bundle's signature intact.
+// The macOS app and AppImage load additional modules from the writable game folder.
 static void ParseGameFolderModules(const CGameConfig &config, CKPluginManager *pluginManager, const char *folder)
 {
     XString root;
-    if (!userlayout::IsBundleWithoutGameData(config.GetRuntimeBasePath()) ||
+    if (!userlayout::UsesUserData(config.GetRuntimeBasePath()) ||
         !ResolveRuntimePath(config, eRootPath, root, true))
         return;
 

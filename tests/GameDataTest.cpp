@@ -162,14 +162,14 @@ TEST_F(GameDataTest, DetectsAppBundleWithoutGameData) {
     fs::create_directories(contents / "MacOS");
     fs::create_directories(contents / "Resources");
     const std::string resources = (contents / "Resources").string() + "/";
-    EXPECT_TRUE(userlayout::IsBundleWithoutGameData(resources.c_str()));
+    EXPECT_TRUE(userlayout::UsesUserData(resources.c_str()));
 
     // A private build that embeds the game data keeps its in-bundle layout.
     Write(contents / "Resources" / "base.cmo", "cmo");
-    EXPECT_FALSE(userlayout::IsBundleWithoutGameData(resources.c_str()));
+    EXPECT_FALSE(userlayout::UsesUserData(resources.c_str()));
 
     // A plain folder package is not a bundle.
     fs::create_directories(root / "Ballance" / "Bin");
-    EXPECT_FALSE(userlayout::IsBundleWithoutGameData((root / "Ballance" / "Bin").string().c_str()));
+    EXPECT_FALSE(userlayout::UsesUserData((root / "Ballance" / "Bin").string().c_str()));
 }
 #endif
