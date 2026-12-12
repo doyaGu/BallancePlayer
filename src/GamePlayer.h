@@ -53,14 +53,14 @@ private:
     CGamePlayer &operator=(const CGamePlayer &);
 
     enum class Startup { Ready, Failed, NoDriver, NoContext, NumericGL };
-    Startup StartGraphics();
-    bool InitWindow();
+    Startup StartGraphics(bool glWindow);
+    bool InitWindow(bool glWindow);
     void ShutdownWindow();
 
     bool InitEngine(WIN_HANDLE mainWindow);
     void ShutdownEngine();
 
-    Startup InitDriver();
+    Startup InitDriver(bool glWindow);
 
     bool FinishLoad(const char *filename, const char *resolvedFile);
     void ReportMissingGuids(CKFile *file, const char *resolvedFile);

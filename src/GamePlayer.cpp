@@ -305,7 +305,10 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
         m_Config = runtimeConfig;
         m_Config.rasterizer = choice.c_str();
         SDL_ClearError();
-        Startup result = StartGraphics();
+        // Numeric selection needs driver enumeration before we know the
+        // required window type. Re-enumerate the original index on retry.
+        const bool numericGL = choice.empty() && attempt != 0;
+        Startup result = StartGraphics(numericGL || choice == "opengl");
         if (result == Startup::Ready)
         {
             m_StartupError.clear();
@@ -313,12 +316,8 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
         }
         const std::string detail = SDL_GetError();
         Shutdown();
-        if (result == Startup::NumericGL)
-        {
-            // The numeric compatibility list is only known after enumeration.
-            choice = "opengl";
+        if (result == Startup::NumericGL && !numericGL)
             continue;
-        }
         if (!m_StartupError.empty()) m_StartupError += "\n";
         m_StartupError += choice.empty() ? "Selected driver" : choice;
         m_StartupError += ": ";
@@ -337,15 +336,15 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     return false;
 }
 
-CGamePlayer::Startup CGamePlayer::StartGraphics()
+CGamePlayer::Startup CGamePlayer::StartGraphics(bool glWindow)
 {
-    if (!InitWindow()) return Startup::Failed;
+    if (!InitWindow(glWindow)) return Startup::Failed;
     if (!InitEngine(m_MainWindow))
     {
         SDL_SetError("Engine startup failed. See the player log for details.");
         return Startup::Failed;
     }
-    Startup driver = InitDriver();
+    Startup driver = InitDriver(glWindow);
     if (driver != Startup::Ready) return driver;
 
     CKRECT rc;
@@ -623,7 +622,7 @@ static CKERROR LogRedirect(CKUICallbackStruct &cbStruct, void *userData)
     return CK_OK;
 }
 
-bool CGamePlayer::InitWindow()
+bool CGamePlayer::InitWindow(bool glWindow)
 {
     SDL_SetMainReady();
     ConfigureSdlVideoDriver();
@@ -638,7 +637,7 @@ bool CGamePlayer::InitWindow()
     m_Config.childWindowRendering = false;
 
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (m_Config.rasterizer.Compare("opengl") == 0)
+    if (glWindow)
     {
         flags |= SDL_WINDOW_OPENGL;
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -790,7 +789,7 @@ void CGamePlayer::ShutdownEngine()
     }
 }
 
-CGamePlayer::Startup CGamePlayer::InitDriver()
+CGamePlayer::Startup CGamePlayer::InitDriver(bool glWindow)
 {
     int driverCount = m_RenderManager->GetRenderDriverCount();
     if (driverCount == 0)
@@ -821,7 +820,13 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
                 if (!candidate) continue;
                 if ((candidate->Caps2D.Family == CKRST_OPENGL) != (gl != 0)) continue;
                 if (index++ != m_Config.driver) continue;
-                if (gl) return Startup::NumericGL;
+                // SDL can set SDL_WINDOW_OPENGL without our Core profile attributes.
+                if (gl && !glWindow) return Startup::NumericGL;
+                if (!gl && glWindow)
+                {
+                    SDL_SetError("The selected OpenGL driver changed during startup");
+                    return Startup::NoDriver;
+                }
                 selected = i;
             }
         }
@@ -830,6 +835,7 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
             SDL_SetError("No render driver at index %d", m_Config.driver);
             return Startup::NoDriver;
         }
+        CLogger::Get().Info("Selected numeric driver %d (driver %d)", m_Config.driver, selected);
         m_Config.driver = selected;
     }
     else
@@ -860,45 +866,21 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
         m_PersistentConfig.manualSetup = false;
     }
 
-    bool tryFailed = false;
-
     VxDriverDesc *drDesc = m_RenderManager->GetRenderDriverDescription(m_Config.driver);
     if (!drDesc)
     {
-        CLogger::Get().Error("Unable to find driver %d", m_Config.driver);
-        m_Config.driver = 0;
-        tryFailed = true;
-        if (OpenSetupDialog())
-        {
-            SyncPersistentDisplayConfig();
-        }
-        else
-        {
-            SetDefaultValuesForDriver();
-        }
-    }
-
-    if (tryFailed)
-    {
-        drDesc = m_RenderManager->GetRenderDriverDescription(m_Config.driver);
-        if (!drDesc)
-        {
-            CLogger::Get().Error("Unable to find driver %d", m_Config.driver);
-            return Startup::Failed;
-        }
+        SDL_SetError("Selected render driver %d is no longer available", m_Config.driver);
+        return Startup::NoDriver;
     }
 
     CLogger::Get().Debug("Render Driver ID: %d", m_Config.driver);
     CLogger::Get().Debug("Render Driver Name: %s", drDesc->DriverName);
     CLogger::Get().Debug("Render Driver Desc: %s", drDesc->DriverDesc);
 
-    tryFailed = false;
-
     m_Config.screenMode = FindScreenMode(m_Config.width, m_Config.height, m_Config.bpp, m_Config.driver);
     if (m_Config.screenMode == -1)
     {
         CLogger::Get().Error("Unable to find screen mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
-        tryFailed = true;
         if (OpenSetupDialog())
         {
             SyncPersistentDisplayConfig();
@@ -907,10 +889,7 @@ CGamePlayer::Startup CGamePlayer::InitDriver()
         {
             SetDefaultValuesForDriver();
         }
-    }
 
-    if (tryFailed)
-    {
         m_Config.screenMode = FindScreenMode(m_Config.width, m_Config.height, m_Config.bpp, m_Config.driver);
         if (m_Config.screenMode == -1)
         {
@@ -1782,6 +1761,12 @@ void CGamePlayer::OnExitToTitle()
 
 int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
 {
+    // A resize cannot replace the native device or its SDL window type.
+    if (driver != m_Config.driver)
+    {
+        CLogger::Get().Warn("Changing render driver requires restarting Player.");
+        return 0;
+    }
     int width, height, bpp;
     if (!GetDisplayMode(width, height, bpp, driver, screenMode))
     {
@@ -1795,7 +1780,6 @@ int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
 
     ClipCursor();
 
-    m_Config.driver = driver;
     m_Config.screenMode = screenMode;
     m_Config.width = width;
     m_Config.height = height;
