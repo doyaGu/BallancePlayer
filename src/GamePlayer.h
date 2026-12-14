@@ -4,7 +4,7 @@
 #include "CKAll.h"
 
 #include "GameConfig.h"
-#include <string>
+#include "XString.h"
 
 struct SDL_Window;
 
@@ -27,7 +27,7 @@ public:
     void Process();
     void Render();
     void Shutdown();
-    const char *GetStartupError() const { return m_StartupError.c_str(); }
+    const char *GetStartupError() const { return m_StartupError.CStr(); }
 
     void Play();
     void Pause();
@@ -139,7 +139,7 @@ private:
     bool m_AltF4ShortcutDown;
     CGameConfig m_Config;
     CGameConfig m_PersistentConfig;
-    std::string m_StartupError;
+    XString m_StartupError;
     bool m_VideoInitialized = false;
 };
 

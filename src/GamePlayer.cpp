@@ -299,24 +299,24 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     const bool automatic = runtimeConfig.rasterizer.Compare("auto") == 0;
     const char *choices[] = {PLAYER_RENDERER_CHOICES};
     int count = automatic ? int(sizeof(choices) / sizeof(*choices)) : 1;
-    m_StartupError.clear();
+    m_StartupError.Clear();
     bool numericGL = false;
     for (int attempt = 0; attempt < count; ++attempt)
     {
-        std::string choice = automatic ? choices[attempt] :
-            (runtimeConfig.rasterizer.IsEmpty() ? "" : runtimeConfig.rasterizer.CStr());
         m_Config = runtimeConfig;
-        m_Config.rasterizer = choice.c_str();
+        if (automatic)
+            m_Config.rasterizer = choices[attempt];
+        const XString choice = m_Config.rasterizer;
         SDL_ClearError();
         // Numeric selection needs driver enumeration before we know the
         // required window type. Re-enumerate the original index on retry.
         Startup result = StartGraphics(numericGL || choice == "opengl");
         if (result == Startup::Ready)
         {
-            m_StartupError.clear();
+            m_StartupError.Clear();
             return true;
         }
-        const std::string detail = SDL_GetError();
+        const XString detail = SDL_GetError();
         Shutdown();
         if (result == Startup::NumericGL && !numericGL)
         {
@@ -324,10 +324,10 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
             --attempt;
             continue;
         }
-        if (!m_StartupError.empty()) m_StartupError += "\n";
-        m_StartupError += choice.empty() ? "Selected driver" : choice;
+        if (!m_StartupError.IsEmpty()) m_StartupError += "\n";
+        m_StartupError += choice.IsEmpty() ? "Selected driver" : choice.CStr();
         m_StartupError += ": ";
-        m_StartupError += detail.empty() ? "Initialization failed" : detail;
+        m_StartupError += detail.IsEmpty() ? "Initialization failed" : detail.CStr();
         const bool graphicsFailure = result == Startup::NoDriver || result == Startup::NoContext;
         if (!automatic || !graphicsFailure || attempt + 1 == count)
         {
@@ -335,11 +335,11 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
                 m_StartupError += "\nTry --rasterizer auto or --rasterizer opengl.";
             break;
         }
-        const std::string next = choices[attempt + 1];
-        CLogger::Get().Warn("%s. Retrying with %s.", m_StartupError.c_str(),
-                            next == "opengl" ? "OpenGL" : "WebGPU");
+        const char *next = choices[attempt + 1];
+        CLogger::Get().Warn("%s. Retrying with %s.", m_StartupError.CStr(),
+                            SDL_strcmp(next, "opengl") == 0 ? "OpenGL" : "WebGPU");
     }
-    CLogger::Get().Error("%s", m_StartupError.c_str());
+    CLogger::Get().Error("%s", m_StartupError.CStr());
     return false;
 }
 
