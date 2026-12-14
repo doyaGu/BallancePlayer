@@ -1,3 +1,6 @@
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -17,6 +20,9 @@ static void ShowErrorMessage(const char *text);
 int main(int argc, char **argv)
 {
     SDL_SetMainReady();
+#ifdef __EMSCRIPTEN__
+    setenv("BALLANCE_USER_CONFIG_HOME", "/user/settings", 1);
+#endif
     XString runtimeBase = utils::GetExecutableDirectory();
 
     CmdlineParser parser(argc, argv);
@@ -49,7 +55,7 @@ int main(int argc, char **argv)
     if (!playeroptions::ApplyRuntimeOptions(runtimeConfig, parser))
     {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Invalid rasterizer selection: use --rasterizer auto|sdlgpu|opengl|null or --video-driver N; "
+                     "Invalid rasterizer selection: use --rasterizer auto|sdlgpu|opengl|webgpu|null or --video-driver N; "
                      "the two selectors are mutually exclusive.");
         return 2;
     }
@@ -140,5 +146,9 @@ static bool EnsurePersistentConfigReady(CGameConfig &config)
 
 static void ShowErrorMessage(const char *text)
 {
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ Module.reportError(UTF8ToString($0)); }, text ? text : "Player initialization failed");
+#else
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", text ? text : "Error", NULL);
+#endif
 }

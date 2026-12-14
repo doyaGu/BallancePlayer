@@ -279,8 +279,8 @@ TEST(PlayerOptionsTest, NamedRasterizerOverridesConfig) {
     EXPECT_STREQ(config.rasterizer.CStr(), "sdlgpu");
 }
 
-TEST(PlayerOptionsTest, SupportsAutomaticAndOpenGLSelection) {
-    for (const char *name : {"auto", "opengl"}) {
+TEST(PlayerOptionsTest, SupportsAutomaticAndNamedGraphicsSelection) {
+    for (const char *name : {"auto", "opengl", "webgpu"}) {
         CGameConfig config;
         std::string command = std::string("--rasterizer ") + name;
         CmdlineParser parser(command.c_str());
@@ -309,8 +309,8 @@ TEST(PlayerOptionsTest, RejectsConflictingAndInvalidRasterizerSelectors) {
 }
 
 TEST(PlayerOptionsTest, RasterizerSelectorsAreIndependentOfDisplayLabels) {
-    for (const char *name : {"sdlgpu", "opengl", "null", "auto"})
+    for (const char *name : {"sdlgpu", "opengl", "webgpu", "null", "auto"})
         EXPECT_TRUE(playeroptions::IsRasterizerName(name)) << name;
-    for (const char *label : {"OpenGL Driver", "SDL_gpu Driver", "NULL Rasterizer", "unrelated"})
+    for (const char *label : {"OpenGL Driver", "WebGPU Driver", "SDL_gpu Driver", "NULL Rasterizer", "unrelated"})
         EXPECT_FALSE(playeroptions::IsRasterizerName(label)) << label;
 }

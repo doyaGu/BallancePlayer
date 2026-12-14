@@ -341,6 +341,14 @@ if (TARGET CKGLRasterizer)
             LINK_ONLY
     )
 endif ()
+if (TARGET CKWebGPURasterizer)
+    _player_declare_static_module(CKWebGPURasterizer
+            RUNTIME_TARGET CKWebGPURasterizer
+            STATIC_TARGET CKWebGPURasterizerStatic
+            COMPILE_DEFINITION BALLANCE_STATIC_HAVE_CKWEBGPURASTERIZER
+            LINK_ONLY
+    )
+endif ()
 if (TARGET CKSdlGpuRasterizer)
     _player_declare_static_module(CKSdlGpuRasterizer
             RUNTIME_TARGET CKSdlGpuRasterizer

@@ -14,15 +14,27 @@ set_property(GLOBAL PROPERTY PLAYER_REQUIRED_RUNTIME_MODULES "${_player_required
 
 # The default rasterizer follows the providers in this build. The generated
 # configuration header and the installed Player.ini share this value.
-if (TARGET CKSdlGpuRasterizer AND TARGET CKGLRasterizer)
-    set(_player_default_rasterizer "auto")
-elseif (TARGET CKSdlGpuRasterizer)
-    set(_player_default_rasterizer "sdlgpu")
-elseif (TARGET CKGLRasterizer)
-    set(_player_default_rasterizer "opengl")
+set(_player_rasterizers "")
+foreach (_backend IN ITEMS SdlGpu GL WebGPU)
+    if (TARGET CK${_backend}Rasterizer)
+        if (_backend STREQUAL "GL")
+            list(APPEND _player_rasterizers opengl)
+        else ()
+            string(TOLOWER "${_backend}" _name)
+            list(APPEND _player_rasterizers "${_name}")
+        endif ()
+    endif ()
+endforeach ()
+list(LENGTH _player_rasterizers _count)
+if (_count GREATER 1)
+    set(_player_default_rasterizer auto)
+elseif (_count)
+    set(_player_default_rasterizer "${_player_rasterizers}")
 else ()
-    set(_player_default_rasterizer "null")
+    set(_player_default_rasterizer null)
+    set(_player_rasterizers null)
 endif ()
+list(JOIN _player_rasterizers "\", \"" _player_choices)
 
 set(_player_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
@@ -141,6 +153,12 @@ if (BALLANCE_BUILD_STATIC)
 endif ()
 
 add_executable(${PLAYER_NAME} ${PLAYER_HEADERS} ${PLAYER_SOURCES})
+get_property(_webgpu_runtime GLOBAL PROPERTY CKRE_WEBGPU_RUNTIME_FILES)
+if (_webgpu_runtime)
+    add_custom_command(TARGET ${PLAYER_NAME} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_webgpu_runtime} "$<TARGET_FILE_DIR:${PLAYER_NAME}>"
+        VERBATIM)
+endif ()
 target_compile_features(${PLAYER_NAME} PRIVATE cxx_std_17)
 
 set_target_properties(${PLAYER_NAME} PROPERTIES
@@ -214,6 +232,7 @@ find_path(PLAYER_BUILDING_BLOCKS_INCLUDE_DIR
         HINTS ${_player_building_block_hints}
               "${CMAKE_CURRENT_SOURCE_DIR}/../../NeMo2/Source/BuildingBlocks"
               "${CMAKE_CURRENT_SOURCE_DIR}/../../BuildingBlocks"
+        NO_CMAKE_FIND_ROOT_PATH
         DOC "BuildingBlocks source directory providing the TT player interface"
         REQUIRED)
 

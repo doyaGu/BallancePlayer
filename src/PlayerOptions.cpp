@@ -150,7 +150,7 @@ namespace playeroptions
     bool IsRasterizerName(const char *name)
     {
         return OptionNameEquals(name, "auto") || OptionNameEquals(name, "sdlgpu") ||
-               OptionNameEquals(name, "opengl") || OptionNameEquals(name, "null");
+               OptionNameEquals(name, "webgpu") || OptionNameEquals(name, "opengl") || OptionNameEquals(name, "null");
     }
 
     bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser)

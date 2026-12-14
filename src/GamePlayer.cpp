@@ -297,17 +297,19 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
 
     m_PersistentConfig = persistentConfig;
     const bool automatic = runtimeConfig.rasterizer.Compare("auto") == 0;
-    std::string choice = automatic ? (strcmp(PLAYER_DEFAULT_RASTERIZER, "opengl") == 0 ? "opengl" : "sdlgpu")
-                                   : (runtimeConfig.rasterizer.IsEmpty() ? "" : runtimeConfig.rasterizer.CStr());
+    const char *choices[] = {PLAYER_RENDERER_CHOICES};
+    int count = automatic ? int(sizeof(choices) / sizeof(*choices)) : 1;
     m_StartupError.clear();
-    for (int attempt = 0; attempt < 2; ++attempt)
+    bool numericGL = false;
+    for (int attempt = 0; attempt < count; ++attempt)
     {
+        std::string choice = automatic ? choices[attempt] :
+            (runtimeConfig.rasterizer.IsEmpty() ? "" : runtimeConfig.rasterizer.CStr());
         m_Config = runtimeConfig;
         m_Config.rasterizer = choice.c_str();
         SDL_ClearError();
         // Numeric selection needs driver enumeration before we know the
         // required window type. Re-enumerate the original index on retry.
-        const bool numericGL = choice.empty() && attempt != 0;
         Startup result = StartGraphics(numericGL || choice == "opengl");
         if (result == Startup::Ready)
         {
@@ -317,20 +319,25 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
         const std::string detail = SDL_GetError();
         Shutdown();
         if (result == Startup::NumericGL && !numericGL)
+        {
+            numericGL = true;
+            --attempt;
             continue;
+        }
         if (!m_StartupError.empty()) m_StartupError += "\n";
         m_StartupError += choice.empty() ? "Selected driver" : choice;
         m_StartupError += ": ";
         m_StartupError += detail.empty() ? "Initialization failed" : detail;
         const bool graphicsFailure = result == Startup::NoDriver || result == Startup::NoContext;
-        if (!automatic || !graphicsFailure || choice != "sdlgpu")
+        if (!automatic || !graphicsFailure || attempt + 1 == count)
         {
             if (graphicsFailure && !automatic && choice == "sdlgpu")
                 m_StartupError += "\nTry --rasterizer auto or --rasterizer opengl.";
             break;
         }
-        CLogger::Get().Warn("%s. Retrying with OpenGL.", m_StartupError.c_str());
-        choice = "opengl";
+        const std::string next = choices[attempt + 1];
+        CLogger::Get().Warn("%s. Retrying with %s.", m_StartupError.c_str(),
+                            next == "opengl" ? "OpenGL" : "WebGPU");
     }
     CLogger::Get().Error("%s", m_StartupError.c_str());
     return false;
@@ -473,10 +480,27 @@ bool CGamePlayer::Load(const char *filename)
     return FinishLoad(filename, resolvedFile.CStr());
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// Suspend the single Player stack until the next repaint. Update may itself
+// suspend during a GPU readback, so never schedule a second concurrent tick.
+EM_ASYNC_JS(void, WaitForBrowserFrame, (), {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+});
+#endif
+
 void CGamePlayer::Run()
 {
     while (Update())
-        continue;
+    {
+#ifdef __EMSCRIPTEN__
+#if defined(BALLANCE_WEB_TESTS)
+        extern void ReportWebFrame(CGamePlayer &);
+        ReportWebFrame(*this);
+#endif
+        WaitForBrowserFrame();
+#endif
+    }
 }
 
 bool CGamePlayer::Update()
@@ -517,6 +541,17 @@ bool CGamePlayer::Update()
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    // SDL mouse events use canvas window units. Picking uses drawable pixels,
+    // which can change independently on zoom, fullscreen and high-DPI displays.
+    if (m_InputManager && m_SdlWindow && m_RenderContext)
+    {
+        int width = 0, height = 0;
+        if (SDL_GetWindowSize(m_SdlWindow, &width, &height) && width > 0 && height > 0)
+            m_InputManager->SetInputViewport(m_MainWindow, VxRect(0, 0, float(width), float(height)),
+                                             m_RenderContext->GetWidth(), m_RenderContext->GetHeight());
+    }
+#endif
     player_sdl_shortcuts::KeyboardShortcutState shortcutState = {
         m_AltEnterShortcutDown,
         m_AltF4ShortcutDown,
@@ -812,13 +847,14 @@ CGamePlayer::Startup CGamePlayer::InitDriver(bool glWindow)
         // Keep every existing driver, including NULL, ahead of newly added GL.
         int index = 0;
         int selected = -1;
-        for (int gl = 0; gl < 2; ++gl)
+        for (int rank = 0; rank < 3; ++rank)
         {
             for (int i = 0; i < driverCount; ++i)
             {
                 auto *candidate = m_RenderManager->GetRenderDriverDescription(i);
                 if (!candidate) continue;
-                if ((candidate->Caps2D.Family == CKRST_OPENGL) != (gl != 0)) continue;
+                const bool gl = candidate->Caps2D.Family == CKRST_OPENGL;
+                if ((strcmp(candidate->DriverName, "webgpu") == 0 ? 2 : gl ? 1 : 0) != rank) continue;
                 if (index++ != m_Config.driver) continue;
                 // SDL can set SDL_WINDOW_OPENGL without our Core profile attributes.
                 if (gl && !glWindow) return Startup::NumericGL;
