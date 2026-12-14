@@ -35,13 +35,13 @@ int main(int argc, char **argv)
     const bool userLayout = userlayout::UsesUserData(runtimeBase.CStr());
     if (userLayout)
     {
-        const std::string userDir = gamedata::GetUserDirectory();
-        if (userDir.empty())
+        const XText userDir = gamedata::GetUserDirectory();
+        if (userDir.IsEmpty())
         {
             ShowErrorMessage("Failed to create the per-user Ballance folder.");
             return -1;
         }
-        userlayout::Apply(persistentConfig, runtimeBase.CStr(), userDir.c_str());
+        userlayout::Apply(persistentConfig, runtimeBase.CStr(), userDir.CStr());
     }
     playeroptions::ApplyPathOptions(persistentConfig, parser);
     if (userLayout)
@@ -73,8 +73,8 @@ int main(int argc, char **argv)
     if (!utils::FileOrDirectoryExists(cmoPath.CStr()))
     {
         CLogger::Get().Error("No game data: %s is missing", cmoPath.CStr());
-        const std::string installer = gamedata::ProgramPath(runtimeBase.CStr(), "Installer");
-        if ((userLayout && !appImage) || !utils::FileOrDirectoryExists(installer.c_str()))
+        const XText installer = gamedata::ProgramPath(runtimeBase.CStr(), "Installer");
+        if ((userLayout && !appImage) || !utils::FileOrDirectoryExists(installer.CStr()))
         {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ballance",
                                      userLayout ? "The game data is not installed yet. Open Ballance Installer, in "
@@ -97,7 +97,7 @@ int main(int argc, char **argv)
         SDL_ShowMessageBox(&box, &button);
         if (button == 1 && !gamedata::StartProgram(installer, appImage))
         {
-            CLogger::Get().Error("Failed to start %s: %s", installer.c_str(), SDL_GetError());
+            CLogger::Get().Error("Failed to start %s: %s", installer.CStr(), SDL_GetError());
             ShowErrorMessage("Failed to start Ballance Installer.");
             return 1;
         }

@@ -1,3 +1,5 @@
+#include "XText.h"
+#include "XPathText.h"
 #include <gtest/gtest.h>
 #include <fstream>
 #include <filesystem>
@@ -29,9 +31,10 @@ namespace fs = std::filesystem;
 
 static fs::path NativeFilesystemPath(const fs::path &path) {
 #if defined(_WIN32)
-    const auto native = fs::absolute(path).wstring();
-    if (native.compare(0, 4, L"\\\\?\\") != 0)
-        return fs::path(L"\\\\?\\" + native);
+    const auto absolute = fs::absolute(path);
+    const wchar_t *native = absolute.c_str();
+    if (wcsncmp(native, L"\\\\?\\", 4) != 0)
+        return fs::path(L"\\\\?\\").concat(native);
 #endif
     return path;
 }
@@ -63,15 +66,15 @@ protected:
         fs::remove_all(NativeFilesystemPath(testDir));
     }
 
-    void CreateTestIni(const std::string& content) {
+    void CreateTestIni(const XText& content) {
         std::ofstream file(testIniPath);
         file << content;
         file.close();
     }
 
-    std::string ReadFile(const fs::path& path) {
+    XText ReadFile(const fs::path& path) {
         std::ifstream file(path);
-        std::string content((std::istreambuf_iterator<char>(file)),
+        XText content((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
         return content;
     }
@@ -184,8 +187,8 @@ TEST_F(GameConfigTest, EnsureConfigPathNormalizesStoredRelativePath) {
         ScopedCurrentDirectory scopedDir(otherDir);
 
         CGameConfig config;
-        config.SetRuntimeBasePath(testDir.string().c_str());
-        config.SetPath(eConfigPath, testIniPath.filename().string().c_str());
+        config.SetRuntimeBasePath(XPathText(testDir).CStr());
+        config.SetPath(eConfigPath, XPathText(testIniPath.filename()).CStr());
         ensured = config.EnsureConfigPath();
 
         EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
@@ -203,7 +206,7 @@ TEST_F(GameConfigTest, ResolvePathUsesRuntimeBaseInsteadOfCurrentDirectory) {
         ScopedCurrentDirectory scopedDir(otherDir);
 
         CGameConfig config;
-        config.SetRuntimeBasePath(runtimeBase.string().c_str());
+        config.SetRuntimeBasePath(XPathText(runtimeBase).CStr());
         config.SetPath(eLogPath, "Logs/Player.log");
 
         XString resolved;
@@ -213,16 +216,16 @@ TEST_F(GameConfigTest, ResolvePathUsesRuntimeBaseInsteadOfCurrentDirectory) {
 }
 
 TEST_F(GameConfigTest, StringFileDirectoryHandlesLongMixedSeparatorPaths) {
-    std::string longDir = "C:\\Ballance Runtime/Level Assets";
-    while (longDir.size() <= static_cast<size_t>(MAX_PATH) + 32)
+    XText longDir = "C:\\Ballance Runtime/Level Assets";
+    while (longDir.Size() <= static_cast<size_t>(MAX_PATH) + 32)
         longDir += "\\segment with spaces";
 
-    const std::string filePath = longDir + "/level file.nmo";
+    const XText filePath = longDir + "/level file.nmo";
 
-    XString directory = utils::GetFileDirectory(filePath.c_str(), false);
-    XString directoryWithSeparator = utils::GetFileDirectory(filePath.c_str(), true);
-    EXPECT_EQ(std::string(directory.CStr()), longDir);
-    EXPECT_EQ(std::string(directoryWithSeparator.CStr()), longDir + "/");
+    XString directory = utils::GetFileDirectory(filePath.CStr(), false);
+    XString directoryWithSeparator = utils::GetFileDirectory(filePath.CStr(), true);
+    EXPECT_EQ(XText(directory.CStr()), longDir);
+    EXPECT_EQ(XText(directoryWithSeparator.CStr()), longDir + "/");
     EXPECT_GT(static_cast<size_t>(directoryWithSeparator.Length()), static_cast<size_t>(MAX_PATH));
 }
 
@@ -257,7 +260,7 @@ TEST_F(GameConfigTest, GetAbsolutePathFailsWithoutTruncating) {
     fs::path absolute = testDir / "a file with a long enough name.ini";
     char small[8] = {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'};
 
-    EXPECT_FALSE(utils::GetAbsolutePath(small, sizeof(small), absolute.string().c_str()));
+    EXPECT_FALSE(utils::GetAbsolutePath(small, sizeof(small), XPathText(absolute).CStr()));
     EXPECT_STREQ(small, "");
     EXPECT_FALSE(utils::GetAbsolutePath(small, sizeof(small), "relative\\path"));
     EXPECT_STREQ(small, "");
@@ -266,12 +269,12 @@ TEST_F(GameConfigTest, GetAbsolutePathFailsWithoutTruncating) {
 
 TEST_F(GameConfigTest, GetAbsolutePathUsesLongCurrentDirectory) {
     fs::path longDir = testDir / "runtime cwd";
-    while (longDir.string().size() <= static_cast<size_t>(MAX_PATH) + 32)
+    while (XPathText(longDir).Size() <= static_cast<size_t>(MAX_PATH) + 32)
         longDir /= "segment with spaces";
 
     std::error_code error;
     fs::create_directories(NativeFilesystemPath(longDir), error);
-    ASSERT_FALSE(error) << "Failed to prepare long current directory: " << error.message();
+    ASSERT_FALSE(error) << "Failed to prepare long current directory: " << XErrorText(error);
 
     char resolved[4096] = {0};
     {
@@ -286,7 +289,7 @@ TEST_F(GameConfigTest, GetAbsolutePathUsesLongCurrentDirectory) {
 
 // Test loading from INI file
 TEST_F(GameConfigTest, LoadFromIni) {
-    std::string iniContent = R"(
+    XText iniContent = R"(
 [Startup]
 LogMode=0
 Verbose=1
@@ -314,7 +317,7 @@ UnlockFramerate=1
     CreateTestIni(iniContent);
     
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     // Verify loaded values
     EXPECT_EQ(config.logMode, 0);
@@ -350,7 +353,7 @@ TEST_F(GameConfigTest, LoadFromIniEdgeCases) {
     
     // Test empty filename with config path set
     CreateTestIni("[Graphics]\nDriver=5\n");
-    config.SetPath(eConfigPath, testIniPath.string().c_str());
+    config.SetPath(eConfigPath, XPathText(testIniPath).CStr());
     config.LoadFromIni("");
     EXPECT_EQ(config.driver, 5); // Should load from config path
     
@@ -363,7 +366,7 @@ TEST_F(GameConfigTest, MalformedIntegerValuesKeepDefaults) {
     CreateTestIni("[Graphics]\nWidth=1600abc\nHeight=abc900\nwidth1600\n");
 
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
 
     EXPECT_EQ(config.width, PLAYER_DEFAULT_WIDTH);
     EXPECT_EQ(config.height, PLAYER_DEFAULT_HEIGHT);
@@ -373,26 +376,26 @@ TEST_F(GameConfigTest, MalformedBooleanValuesKeepDefaults) {
     CreateTestIni("[Graphics]\nFullScreen=abc\n[Window]\nClipCursor=1x\n");
 
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
 
     EXPECT_FALSE(config.fullscreen);
     EXPECT_FALSE(config.clipCursor);
 }
 
 TEST_F(GameConfigTest, IniFileBackendRoundTripsTypedValues) {
-    ASSERT_TRUE(utils::IniSetString("Startup", "PlayerName", "Ballance", testIniPath.string().c_str()));
-    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1280, testIniPath.string().c_str()));
-    ASSERT_TRUE(utils::IniSetBoolean("Graphics", "FullScreen", true, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniSetString("Startup", "PlayerName", "Ballance", XPathText(testIniPath).CStr()));
+    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1280, XPathText(testIniPath).CStr()));
+    ASSERT_TRUE(utils::IniSetBoolean("Graphics", "FullScreen", true, XPathText(testIniPath).CStr()));
 
     char playerName[64] = {};
     int width = 0;
     bool fullscreen = false;
 
-    EXPECT_TRUE(utils::IniGetString("Startup", "PlayerName", playerName, sizeof(playerName), testIniPath.string().c_str()));
+    EXPECT_TRUE(utils::IniGetString("Startup", "PlayerName", playerName, sizeof(playerName), XPathText(testIniPath).CStr()));
     EXPECT_STREQ(playerName, "Ballance");
-    EXPECT_TRUE(utils::IniGetInteger("Graphics", "Width", width, testIniPath.string().c_str()));
+    EXPECT_TRUE(utils::IniGetInteger("Graphics", "Width", width, XPathText(testIniPath).CStr()));
     EXPECT_EQ(width, 1280);
-    EXPECT_TRUE(utils::IniGetBoolean("Graphics", "FullScreen", fullscreen, testIniPath.string().c_str()));
+    EXPECT_TRUE(utils::IniGetBoolean("Graphics", "FullScreen", fullscreen, XPathText(testIniPath).CStr()));
     EXPECT_TRUE(fullscreen);
 }
 
@@ -408,17 +411,17 @@ TEST_F(GameConfigTest, IniFileBackendPreservesCommentsAndUpdatesExistingKey) {
         "[Game]\n"
         "Language = 1\n");
 
-    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1024, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1024, XPathText(testIniPath).CStr()));
 
-    std::string content = ReadFile(testIniPath);
-    EXPECT_NE(content.find("; leading comment"), std::string::npos);
-    EXPECT_NE(content.find("# width comment"), std::string::npos);
-    EXPECT_NE(content.find("Height = 600"), std::string::npos);
-    EXPECT_NE(content.find("[Game]"), std::string::npos);
-    EXPECT_EQ(content.find("Width", content.find("Width") + 1), std::string::npos);
+    XText content = ReadFile(testIniPath);
+    EXPECT_NE(content.Find("; leading comment"), XText::NPos);
+    EXPECT_NE(content.Find("# width comment"), XText::NPos);
+    EXPECT_NE(content.Find("Height = 600"), XText::NPos);
+    EXPECT_NE(content.Find("[Game]"), XText::NPos);
+    EXPECT_EQ(content.Find("Width", content.Find("Width") + 1), XText::NPos);
 
     int width = 0;
-    EXPECT_TRUE(utils::IniGetInteger("Graphics", "Width", width, testIniPath.string().c_str()));
+    EXPECT_TRUE(utils::IniGetInteger("Graphics", "Width", width, XPathText(testIniPath).CStr()));
     EXPECT_EQ(width, 1024);
 }
 
@@ -431,17 +434,17 @@ TEST_F(GameConfigTest, IniFileBackendUsesFirstDuplicateSection) {
         "Width = 1024\n");
 
     int width = 0;
-    ASSERT_TRUE(utils::IniGetInteger("Graphics", "Width", width, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniGetInteger("Graphics", "Width", width, XPathText(testIniPath).CStr()));
     EXPECT_EQ(width, 800);
 
-    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1280, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniSetInteger("Graphics", "Width", 1280, XPathText(testIniPath).CStr()));
 
-    std::string content = ReadFile(testIniPath);
-    EXPECT_NE(content.find("Width = 1280"), std::string::npos);
-    EXPECT_NE(content.find("Width = 1024"), std::string::npos);
+    XText content = ReadFile(testIniPath);
+    EXPECT_NE(content.Find("Width = 1280"), XText::NPos);
+    EXPECT_NE(content.Find("Width = 1024"), XText::NPos);
 
     width = 0;
-    ASSERT_TRUE(utils::IniGetInteger("Graphics", "Width", width, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniGetInteger("Graphics", "Width", width, XPathText(testIniPath).CStr()));
     EXPECT_EQ(width, 1280);
 }
 
@@ -449,17 +452,17 @@ TEST_F(GameConfigTest, IniFileBackendStripsInlineCommentsWhenReading) {
     CreateTestIni("[Startup]\nPlayerName = Ballance ; inline comment\n");
 
     char value[64] = {};
-    ASSERT_TRUE(utils::IniGetString("Startup", "PlayerName", value, sizeof(value), testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniGetString("Startup", "PlayerName", value, sizeof(value), XPathText(testIniPath).CStr()));
     EXPECT_STREQ(value, "Ballance");
 }
 
 TEST_F(GameConfigTest, IniFileBackendKeepsUtf8ValuesAsBytes) {
     const char *utf8Value = "\xE5\xB9\xB3\xE8\xA1\xA1\xE7\x90\x83";
 
-    ASSERT_TRUE(utils::IniSetString("Startup", "PlayerName", utf8Value, testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniSetString("Startup", "PlayerName", utf8Value, XPathText(testIniPath).CStr()));
 
     char value[64] = {};
-    ASSERT_TRUE(utils::IniGetString("Startup", "PlayerName", value, sizeof(value), testIniPath.string().c_str()));
+    ASSERT_TRUE(utils::IniGetString("Startup", "PlayerName", value, sizeof(value), XPathText(testIniPath).CStr()));
     EXPECT_STREQ(value, utf8Value);
 }
 
@@ -475,10 +478,10 @@ TEST_F(GameConfigTest, IniFileParsesAndWritesThroughVxMathStrings) {
     ASSERT_TRUE(ini.SetValue("GRAPHICS", "Width", "1280"));
 
     XString content = ini.WriteToString();
-    std::string text = content.CStr();
-    EXPECT_NE(text.find("; leading comment"), std::string::npos);
-    EXPECT_NE(text.find("Width = 1280 ; inline width"), std::string::npos);
-    EXPECT_NE(text.find("Height = 600"), std::string::npos);
+    XText text = content.CStr();
+    EXPECT_NE(text.Find("; leading comment"), XText::NPos);
+    EXPECT_NE(text.Find("Width = 1280 ; inline width"), XText::NPos);
+    EXPECT_NE(text.Find("Height = 600"), XText::NPos);
 }
 
 // Test saving to INI file
@@ -500,21 +503,21 @@ TEST_F(GameConfigTest, SaveToIni) {
     config.debug = true;
     config.rookie = true;
     
-    config.SaveToIni(testIniPath.string().c_str());
+    config.SaveToIni(XPathText(testIniPath).CStr());
     
     // Verify file was created and contains expected content
     EXPECT_TRUE(fs::exists(testIniPath));
     
-    std::string content = ReadFile(testIniPath);
+    XText content = ReadFile(testIniPath);
     
     // Check for presence of saved values (exact format depends on utils::IniSet* implementation)
-    EXPECT_NE(content.find("LogMode"), std::string::npos);
-    EXPECT_NE(content.find("Verbose"), std::string::npos);
-    EXPECT_NE(content.find("Driver"), std::string::npos);
-    EXPECT_NE(content.find("Width"), std::string::npos);
+    EXPECT_NE(content.Find("LogMode"), XText::NPos);
+    EXPECT_NE(content.Find("Verbose"), XText::NPos);
+    EXPECT_NE(content.Find("Driver"), XText::NPos);
+    EXPECT_NE(content.Find("Width"), XText::NPos);
     // Test loading back the saved file
     CGameConfig config2;
-    config2.LoadFromIni(testIniPath.string().c_str());
+    config2.LoadFromIni(XPathText(testIniPath).CStr());
     
     EXPECT_EQ(config2.logMode, 0);
     EXPECT_TRUE(config2.verbose);
@@ -534,7 +537,7 @@ TEST_F(GameConfigTest, SaveToIni) {
 TEST_F(GameConfigTest, SaveToIniReportsWriteFailure) {
     CGameConfig config;
 
-    EXPECT_FALSE(config.SaveToIni(testDir.string().c_str()));
+    EXPECT_FALSE(config.SaveToIni(XPathText(testDir).CStr()));
 }
 
 // Test external change merging
@@ -543,7 +546,7 @@ TEST_F(GameConfigTest, ExternalChangeMerging) {
     CreateTestIni("[Graphics]\nDriver=1\nWidth=800\n[Game]\nLanguage=1\n");
     
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     EXPECT_EQ(config.driver, 1);
     EXPECT_EQ(config.width, 800);
@@ -558,7 +561,7 @@ TEST_F(GameConfigTest, ExternalChangeMerging) {
     config.height = 768; // This wasn't in external change, should remain
     
     // Save should trigger merge
-    config.SaveToIni(testIniPath.string().c_str());
+    config.SaveToIni(XPathText(testIniPath).CStr());
     
     // Values we didn't change should be updated from external file
     EXPECT_EQ(config.width, 1024); // Should be updated from external
@@ -574,7 +577,7 @@ TEST_F(GameConfigTest, MissingLoadedKeysKeepInMemoryChangesWhenExternallyAdded) 
     CreateTestIni("[Graphics]\nDriver=1\n");
 
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
 
     EXPECT_EQ(config.driver, 1);
     EXPECT_EQ(config.width, PLAYER_DEFAULT_WIDTH);
@@ -584,13 +587,13 @@ TEST_F(GameConfigTest, MissingLoadedKeysKeepInMemoryChangesWhenExternallyAdded) 
 
     config.width = 1280;
 
-    config.SaveToIni(testIniPath.string().c_str());
+    config.SaveToIni(XPathText(testIniPath).CStr());
 
     EXPECT_EQ(config.driver, 2);
     EXPECT_EQ(config.width, 1280);
 
     CGameConfig savedConfig;
-    savedConfig.LoadFromIni(testIniPath.string().c_str());
+    savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.driver, 2);
     EXPECT_EQ(savedConfig.width, 1280);
 }
@@ -601,8 +604,8 @@ TEST_F(GameConfigTest, SaveAfterLoadUsesResolvedConfigPathWhenCurrentDirectoryCh
     fs::create_directories(otherDir);
 
     CGameConfig config;
-    config.SetRuntimeBasePath(testDir.string().c_str());
-    config.SetPath(eConfigPath, testIniPath.filename().string().c_str());
+    config.SetRuntimeBasePath(XPathText(testDir).CStr());
+    config.SetPath(eConfigPath, XPathText(testIniPath.filename()).CStr());
     config.LoadFromIni();
 
     bool saved = false;
@@ -615,7 +618,7 @@ TEST_F(GameConfigTest, SaveAfterLoadUsesResolvedConfigPathWhenCurrentDirectoryCh
     EXPECT_TRUE(saved);
 
     CGameConfig savedConfig;
-    savedConfig.LoadFromIni(testIniPath.string().c_str());
+    savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1280);
     EXPECT_FALSE(fs::exists(otherDir / testIniPath.filename()));
 }
@@ -626,8 +629,8 @@ TEST_F(GameConfigTest, ExplicitLoadUsingStoredConfigPathResolvesPathForLaterWrit
     fs::create_directories(otherDir);
 
     CGameConfig config;
-    config.SetRuntimeBasePath(testDir.string().c_str());
-    config.SetPath(eConfigPath, testIniPath.filename().string().c_str());
+    config.SetRuntimeBasePath(XPathText(testDir).CStr());
+    config.SetPath(eConfigPath, XPathText(testIniPath.filename()).CStr());
     config.LoadFromIni(config.GetPath(eConfigPath));
 
     bool saved = false;
@@ -641,7 +644,7 @@ TEST_F(GameConfigTest, ExplicitLoadUsingStoredConfigPathResolvesPathForLaterWrit
     EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
 
     CGameConfig savedConfig;
-    savedConfig.LoadFromIni(testIniPath.string().c_str());
+    savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1440);
     EXPECT_FALSE(fs::exists(otherDir / testIniPath.filename()));
 }
@@ -651,8 +654,8 @@ TEST_F(GameConfigTest, ExplicitLoadPathBecomesDefaultSavePath) {
     fs::path otherIniPath = testDir / "other.ini";
 
     CGameConfig config;
-    config.SetPath(eConfigPath, otherIniPath.string().c_str());
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.SetPath(eConfigPath, XPathText(otherIniPath).CStr());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
 
     config.width = 1600;
     bool saved = config.SaveToIni();
@@ -661,7 +664,7 @@ TEST_F(GameConfigTest, ExplicitLoadPathBecomesDefaultSavePath) {
     EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
 
     CGameConfig savedConfig;
-    savedConfig.LoadFromIni(testIniPath.string().c_str());
+    savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1600);
     EXPECT_FALSE(fs::exists(otherIniPath));
 }
@@ -674,7 +677,7 @@ TEST_F(GameConfigTest, PathHandling) {
     config.LoadFromIni("relative_config.ini");
     
     // Test absolute path
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     // The actual behavior depends on utils::IsAbsolutePath and the current directory
     // This test mainly ensures no crashes occur with different path formats
@@ -686,7 +689,7 @@ TEST_F(GameConfigTest, SnapshotManagement) {
     
     // Load from INI to create snapshots
     CreateTestIni("[Graphics]\nDriver=2\nWidth=1024\n");
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     EXPECT_EQ(config.driver, 2);
     EXPECT_EQ(config.width, 1024);
@@ -700,7 +703,7 @@ TEST_F(GameConfigTest, SnapshotManagement) {
     // config.width remains 1024
     
     // Save should merge external changes for unchanged values
-    config.SaveToIni(testIniPath.string().c_str());
+    config.SaveToIni(XPathText(testIniPath).CStr());
     
     // The width should be updated from external file since we didn't change it
     // The driver should remain our value since we changed it
@@ -710,7 +713,7 @@ TEST_F(GameConfigTest, SnapshotManagement) {
 
 // Test all configuration field types
 TEST_F(GameConfigTest, AllFieldTypes) {
-    std::string iniContent = R"(
+    XText iniContent = R"(
 [Startup]
 LogMode=1
 Verbose=1
@@ -724,7 +727,7 @@ FullScreen=1
     CreateTestIni(iniContent);
     
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     // Test that all field types are handled correctly
     EXPECT_EQ(config.logMode, 1);        // X_INT
@@ -739,7 +742,7 @@ TEST_F(GameConfigTest, EmptyIniFile) {
     CreateTestIni("");
     
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     // All values should remain at defaults
     EXPECT_EQ(config.logMode, 1);
@@ -754,7 +757,7 @@ TEST_F(GameConfigTest, MalformedIniFile) {
     
     CGameConfig config;
     // Should not crash
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     
     // Values should remain at defaults
     EXPECT_EQ(config.driver, 0);
@@ -762,7 +765,7 @@ TEST_F(GameConfigTest, MalformedIniFile) {
 
 // Performance test for large number of operations
 TEST_F(GameConfigTest, PerformanceTest) {
-    std::string iniContent = R"(
+    XText iniContent = R"(
 [Startup]
 LogMode=1
 Verbose=1
@@ -783,13 +786,13 @@ FullScreen=1
     // Perform many load/save operations
     for (int i = 0; i < 100; ++i) {
         CGameConfig config;
-        config.LoadFromIni(testIniPath.string().c_str());
+        config.LoadFromIni(XPathText(testIniPath).CStr());
         
         config.driver = i % 5;
         config.width = 800 + (i % 400);
         
-        std::string tempPath = testDir.string() + "\\" + ("temp_" + std::to_string(i) + ".ini");
-        config.SaveToIni(tempPath.c_str());
+        XText tempPath = XPathText(testDir) + "\\" + ("temp_" + XNumberText(i) + ".ini");
+        config.SaveToIni(tempPath.CStr());
     }
     
     auto end = std::chrono::high_resolution_clock::now();
@@ -807,12 +810,12 @@ TEST_F(GameConfigTest, FlatLayoutUsesExecutableDirectoryAsRootPath) {
     fs::path cmoFile = runtimeBase / "base.cmo";
     fs::create_directories(runtimeBase);
     fs::create_directories(otherDir);
-    std::ofstream(cmoFile.string()).close();
+    std::ofstream(cmoFile).close();
 
     {
         ScopedCurrentDirectory scopedDir(otherDir);
         CGameConfig config;
-        config.SetRuntimeBasePath(runtimeBase.string().c_str());
+        config.SetRuntimeBasePath(XPathText(runtimeBase).CStr());
 
         EXPECT_STREQ(config.GetPath(eRootPath), "." TEST_SEPARATOR);
         EXPECT_STREQ(config.GetPath(eDataPath), "." TEST_SEPARATOR);
@@ -833,7 +836,7 @@ TEST_F(GameConfigTest, DefaultLayoutUsesParentDirectoryAsRootPath) {
     {
         ScopedCurrentDirectory scopedDir(otherDir);
         CGameConfig config;
-        config.SetRuntimeBasePath(runtimeBase.string().c_str());
+        config.SetRuntimeBasePath(XPathText(runtimeBase).CStr());
 
         EXPECT_STREQ(config.GetPath(eRootPath), ".." TEST_SEPARATOR);
         EXPECT_STREQ(config.GetPath(eDataPath), ".." TEST_SEPARATOR);
@@ -919,36 +922,36 @@ TEST_F(GameConfigTest, MemoryFootprint) {
 TEST_F(GameConfigTest, MissingSelectorsRetainBuildDefault) {
     CreateTestIni("[Graphics]\nWidth=800\n");
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_STREQ(config.rasterizer.CStr(), PLAYER_DEFAULT_RASTERIZER);
 }
 
 TEST_F(GameConfigTest, LegacyNumericSelectorOverridesBuildDefault) {
     CreateTestIni("[Graphics]\nDriver=0\n");
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_TRUE(config.rasterizer.IsEmpty());
     EXPECT_EQ(config.driver, 0);
-    ASSERT_TRUE(config.SaveToIni(testIniPath.string().c_str()));
+    ASSERT_TRUE(config.SaveToIni(XPathText(testIniPath).CStr()));
     CGameConfig reloaded;
-    reloaded.LoadFromIni(testIniPath.string().c_str());
+    reloaded.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_TRUE(reloaded.rasterizer.IsEmpty());
 }
 
 TEST_F(GameConfigTest, NamedSelectorTakesPriorityOverLegacyDriver) {
     CreateTestIni("[Graphics]\nRasterizer=null\nDriver=0\n");
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_STREQ(config.rasterizer.CStr(), "null");
 }
 
 TEST_F(GameConfigTest, RetiredBgfxSelectionUsesDefaultRasterizer) {
     CreateTestIni("[Graphics]\nRasterizer=bgfx\n");
     CGameConfig config;
-    config.LoadFromIni(testIniPath.string().c_str());
+    config.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_STREQ(config.rasterizer.CStr(), PLAYER_DEFAULT_RASTERIZER);
-    ASSERT_TRUE(config.SaveToIni(testIniPath.string().c_str()));
+    ASSERT_TRUE(config.SaveToIni(XPathText(testIniPath).CStr()));
     CGameConfig reloaded;
-    reloaded.LoadFromIni(testIniPath.string().c_str());
+    reloaded.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_STREQ(reloaded.rasterizer.CStr(), PLAYER_DEFAULT_RASTERIZER);
 }

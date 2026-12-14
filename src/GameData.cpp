@@ -1,9 +1,9 @@
+#include "XBuffer.h"
+#include "XText.h"
+#include "XPathText.h"
 #include "GameData.h"
-
 #include <filesystem>
-#include <vector>
 #include <system_error>
-
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_process.h>
 #include <SDL3/SDL_properties.h>
@@ -16,30 +16,30 @@ namespace gamedata
     const char *const kItems[] = {"3D Entities", "Sounds", "Text", "Textures", "base.cmo", "Database.tdb"};
     const int kItemCount = sizeof(kItems) / sizeof(kItems[0]);
 
-    static fs::path ToPath(const std::string &path)
+    static fs::path ToPath(const XText &path)
     {
-        fs::path result = fs::u8path(path);
+        fs::path result = fs::u8path(path.CStr());
         if (!result.has_filename() && result.has_parent_path())
             result = result.parent_path();
         return result;
     }
 
-    std::string GetUserDirectory()
+    XText GetUserDirectory()
     {
         char *path = SDL_GetPrefPath(NULL, "Ballance");
         if (!path)
-            return std::string();
-        std::string result = path;
+            return XText();
+        XText result = path;
         SDL_free(path);
         return result;
     }
 
-    std::string GetGameDirectory(const std::string &userDir)
+    XText GetGameDirectory(const XText &userDir)
     {
-        return (ToPath(userDir) / "Game").u8string() + static_cast<char>(fs::path::preferred_separator);
+        return XPathText((ToPath(userDir) / "Game"), true) + static_cast<char>(fs::path::preferred_separator);
     }
 
-    bool IsInAppBundle(const std::string &path)
+    bool IsInAppBundle(const XText &path)
     {
         for (fs::path dir = ToPath(path); dir.has_relative_path(); dir = dir.parent_path())
         {
@@ -49,7 +49,7 @@ namespace gamedata
         return false;
     }
 
-    bool IsInAppImage(const std::string &executableDir)
+    bool IsInAppImage(const XText &executableDir)
     {
 #if defined(__linux__)
         const char *appDir = SDL_getenv("APPDIR");
@@ -60,27 +60,27 @@ namespace gamedata
 #endif
     }
 
-    std::string GetInstallDirectory(const std::string &executableDir, const std::string &userDir)
+    XText GetInstallDirectory(const XText &executableDir, const XText &userDir)
     {
         if (IsInAppBundle(executableDir) || IsInAppImage(executableDir))
-            return userDir.empty() ? std::string() : GetGameDirectory(userDir);
+            return userDir.IsEmpty() ? XText() : GetGameDirectory(userDir);
         const fs::path dir = ToPath(executableDir);
         const fs::path target = HasGameData(executableDir) ? dir : dir.parent_path();
-        return target.u8string() + static_cast<char>(fs::path::preferred_separator);
+        return XPathText(target, true) + static_cast<char>(fs::path::preferred_separator);
     }
 
-    std::string ProgramPath(const std::string &dir, const char *name)
+    XText ProgramPath(const XText &dir, const char *name)
     {
 #if defined(_WIN32)
-        return (ToPath(dir) / (std::string(name) + ".exe")).u8string();
+        return XPathText((ToPath(dir) / (XText(name) + ".exe").CStr()), true);
 #else
-        return (ToPath(dir) / name).u8string();
+        return XPathText((ToPath(dir) / name), true);
 #endif
     }
 
-    bool StartProgram(const std::string &path, bool wait)
+    bool StartProgram(const XText &path, bool wait)
     {
-        const char *args[] = {path.c_str(), NULL};
+        const char *args[] = {path.CStr(), NULL};
         const SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
         SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, !wait);
@@ -93,26 +93,26 @@ namespace gamedata
         return started;
     }
 
-    bool HasGameData(const std::string &gameDir)
+    bool HasGameData(const XText &gameDir)
     {
         std::error_code ec;
         return fs::is_regular_file(ToPath(gameDir) / "base.cmo", ec);
     }
 
-    std::vector<std::string> FindMissingItems(const std::string &sourceDir)
+    XBuffer<XText> FindMissingItems(const XText &sourceDir)
     {
         const fs::path source = ToPath(sourceDir);
-        std::vector<std::string> missing;
+        XBuffer<XText> missing;
         std::error_code ec;
         for (int i = 0; i < kItemCount; ++i)
         {
             if (!fs::exists(source / kItems[i], ec))
-                missing.push_back(kItems[i]);
+                missing.PushBack(kItems[i]);
         }
         return missing;
     }
 
-    bool ImportGameData(const std::string &sourceDir, const std::string &gameDir, std::string &error)
+    bool ImportGameData(const XText &sourceDir, const XText &gameDir, XText &error)
     {
         const fs::path source = ToPath(sourceDir);
         const fs::path target = ToPath(gameDir);
@@ -130,10 +130,10 @@ namespace gamedata
         fs::remove_all(staging, ec);
         if (!fs::create_directories(staging, ec) && ec)
         {
-            error = target.u8string() + ": " + ec.message();
+            error = XPathText(target, true) + ": " + XErrorText(ec);
             return false;
         }
-        std::vector<fs::path> items;
+        XBuffer<fs::path> items;
         for (int i = 0; i < kItemCount; ++i)
         {
             const fs::path from = source / kItems[i];
@@ -142,16 +142,16 @@ namespace gamedata
             fs::copy(from, staging / kItems[i], fs::copy_options::recursive, ec);
             if (ec)
             {
-                error = std::string(kItems[i]) + ": " + ec.message();
+                error = XText(kItems[i]) + ": " + XErrorText(ec);
                 fs::remove_all(staging, ec);
                 return false;
             }
-            items.push_back(kItems[i]);
+            items.PushBack(kItems[i]);
         }
         if (fs::exists(staging / "Database.tdb", ec))
         {
             fs::copy_file(staging / "Database.tdb", staging / "Database.tdb.original", ec);
-            items.push_back("Database.tdb.original");
+            items.PushBack("Database.tdb.original");
         }
 
         for (const fs::path &item : items)
@@ -160,7 +160,7 @@ namespace gamedata
             fs::rename(staging / item, target / item, ec);
             if (ec)
             {
-                error = item.u8string() + ": " + ec.message();
+                error = XPathText(item, true) + ": " + XErrorText(ec);
                 fs::remove_all(staging, ec);
                 return false;
             }

@@ -1,8 +1,8 @@
+#include "XText.h"
+#include "XPathText.h"
 #include "UserLayout.h"
-
 #include <filesystem>
 #include <system_error>
-
 #include "GameConfig.h"
 #include "GameData.h"
 #include "Utils.h"
@@ -31,20 +31,20 @@ namespace userlayout
 
     void Apply(CGameConfig &config, const char *runtimeBase, const char *userDir)
     {
-        const std::string gameDir = gamedata::GetGameDirectory(userDir);
-        const std::string modules = gamedata::IsInAppImage(runtimeBase)
-                                        ? ToPath(runtimeBase).parent_path().u8string()
+        const XText gameDir = gamedata::GetGameDirectory(userDir);
+        const XText modules = gamedata::IsInAppImage(runtimeBase)
+                                        ? XPathText(ToPath(runtimeBase).parent_path(), true)
                                         : runtimeBase;
         config.SetPath(eConfigPath, utils::JoinPath(userDir, "Player.ini").CStr());
         config.SetPath(eLogPath, utils::JoinPath(userDir, "Player.log").CStr());
-        config.SetPath(eRootPath, gameDir.c_str());
-        config.SetPath(ePluginPath, utils::JoinPath(modules.c_str(), "Plugins", true).CStr());
-        config.SetPath(eRenderEnginePath, utils::JoinPath(modules.c_str(), "RenderEngines", true).CStr());
-        config.SetPath(eManagerPath, utils::JoinPath(modules.c_str(), "Managers", true).CStr());
-        config.SetPath(eBuildingBlockPath, utils::JoinPath(modules.c_str(), "BuildingBlocks", true).CStr());
-        config.SetPath(eSoundPath, utils::JoinPath(gameDir.c_str(), "Sounds", true).CStr());
-        config.SetPath(eBitmapPath, utils::JoinPath(gameDir.c_str(), "Textures", true).CStr());
-        config.SetPath(eDataPath, gameDir.c_str());
+        config.SetPath(eRootPath, gameDir.CStr());
+        config.SetPath(ePluginPath, utils::JoinPath(modules.CStr(), "Plugins", true).CStr());
+        config.SetPath(eRenderEnginePath, utils::JoinPath(modules.CStr(), "RenderEngines", true).CStr());
+        config.SetPath(eManagerPath, utils::JoinPath(modules.CStr(), "Managers", true).CStr());
+        config.SetPath(eBuildingBlockPath, utils::JoinPath(modules.CStr(), "BuildingBlocks", true).CStr());
+        config.SetPath(eSoundPath, utils::JoinPath(gameDir.CStr(), "Sounds", true).CStr());
+        config.SetPath(eBitmapPath, utils::JoinPath(gameDir.CStr(), "Textures", true).CStr());
+        config.SetPath(eDataPath, gameDir.CStr());
     }
 
     bool SeedConfig(const char *runtimeBase, const char *configPath)

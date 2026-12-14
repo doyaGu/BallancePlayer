@@ -1,9 +1,10 @@
+#include "XBuffer.h"
+#include "XText.h"
+#include "XPathText.h"
 #include <gtest/gtest.h>
-
 #include <filesystem>
 #include <fstream>
-#include <string>
-#include <vector>
+
 
 #include "GameConfig.h"
 #include "GameData.h"
@@ -24,14 +25,14 @@ protected:
         fs::remove_all(root);
     }
 
-    static void Write(const fs::path &path, const std::string &text) {
+    static void Write(const fs::path &path, const XText &text) {
         fs::create_directories(path.parent_path());
         std::ofstream(path, std::ios::binary) << text;
     }
 
-    static std::string Read(const fs::path &path) {
+    static XText Read(const fs::path &path) {
         std::ifstream stream(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        return XText(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
     }
 
     void MakeOriginalGame(const fs::path &dir) {
@@ -50,11 +51,11 @@ protected:
 TEST_F(GameDataTest, FindsMissingItems) {
     const fs::path source = root / "Ballance";
     MakeOriginalGame(source);
-    EXPECT_TRUE(gamedata::FindMissingItems(source.string()).empty());
+    EXPECT_TRUE(gamedata::FindMissingItems(XPathText(source)).IsEmpty());
 
     fs::remove_all(source / "Sounds");
     fs::remove(source / "Database.tdb");
-    EXPECT_EQ(gamedata::FindMissingItems(source.string()), (std::vector<std::string>{"Sounds", "Database.tdb"}));
+    EXPECT_EQ(gamedata::FindMissingItems(XPathText(source)), (XBuffer<XText>{"Sounds", "Database.tdb"}));
 }
 
 TEST_F(GameDataTest, ImportsOnlyGameItemsAndKeepsDatabaseBackup) {
@@ -62,9 +63,9 @@ TEST_F(GameDataTest, ImportsOnlyGameItemsAndKeepsDatabaseBackup) {
     const fs::path game = root / "User" / "Game";
     MakeOriginalGame(source);
 
-    std::string error;
-    ASSERT_TRUE(gamedata::ImportGameData(source.string(), game.string(), error)) << error;
-    EXPECT_TRUE(gamedata::HasGameData(game.string()));
+    XText error;
+    ASSERT_TRUE(gamedata::ImportGameData(XPathText(source), XPathText(game), error)) << error;
+    EXPECT_TRUE(gamedata::HasGameData(XPathText(game)));
     EXPECT_EQ(Read(game / "3D Entities" / "Balls.nmo"), "balls");
     EXPECT_EQ(Read(game / "Textures" / "Sky.bmp"), "sky");
     EXPECT_EQ(Read(game / "Database.tdb"), "db");
@@ -83,8 +84,8 @@ TEST_F(GameDataTest, ReplacesGameItemsInAPackageAndKeepsItsRuntime) {
     Write(package / "Sounds" / "Old.wav", "old");
     Write(package / "Database.tdb", "old db");
 
-    std::string error;
-    ASSERT_TRUE(gamedata::ImportGameData(source.string(), package.string(), error)) << error;
+    XText error;
+    ASSERT_TRUE(gamedata::ImportGameData(XPathText(source), XPathText(package), error)) << error;
     EXPECT_EQ(Read(package / "Bin" / "Player.exe"), "runtime");
     EXPECT_EQ(Read(package / "README.txt"), "readme");
     EXPECT_FALSE(fs::exists(package / "Sounds" / "Old.wav"));
@@ -96,49 +97,49 @@ TEST_F(GameDataTest, ReplacesGameItemsInAPackageAndKeepsItsRuntime) {
 TEST_F(GameDataTest, InstallsNextToThePlayerOrIntoTheUserFolder) {
     const fs::path package = root / "Package";
     fs::create_directories(package / "Bin");
-    const std::string bin = (package / "Bin").string() + "/";
-    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "")), package / "");
+    const XText bin = XPathText((package / "Bin")) + "/";
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "").CStr()), package / "");
 
     // A flat layout keeps the data next to the player.
     Write(package / "Bin" / "base.cmo", "cmo");
-    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "")), package / "Bin" / "");
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(bin, "").CStr()), package / "Bin" / "");
 
     const fs::path app = root / "Ballance Installer.app" / "Contents" / "Resources";
     fs::create_directories(app);
-    const std::string user = (root / "Support" / "Ballance").string() + "/";
-    EXPECT_TRUE(gamedata::IsInAppBundle(app.string()));
+    const XText user = XPathText((root / "Support" / "Ballance")) + "/";
+    EXPECT_TRUE(gamedata::IsInAppBundle(XPathText(app)));
     EXPECT_FALSE(gamedata::IsInAppBundle(bin));
-    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(app.string(), user)), fs::path(user) / "Game" / "");
-    EXPECT_EQ(gamedata::GetInstallDirectory(app.string(), ""), "");
+    EXPECT_EQ(fs::path(gamedata::GetInstallDirectory(XPathText(app), user).CStr()), fs::path(user.CStr()) / "Game" / "");
+    EXPECT_EQ(gamedata::GetInstallDirectory(XPathText(app), ""), "");
 }
 
 TEST_F(GameDataTest, RefusesToImportTheGameFolderIntoItself) {
     const fs::path game = root / "Game";
     MakeOriginalGame(game);
-    std::string error;
-    EXPECT_FALSE(gamedata::ImportGameData(game.string(), game.string(), error));
-    EXPECT_FALSE(error.empty());
-    EXPECT_TRUE(gamedata::HasGameData(game.string()));
+    XText error;
+    EXPECT_FALSE(gamedata::ImportGameData(XPathText(game), XPathText(game), error));
+    EXPECT_FALSE(error.IsEmpty());
+    EXPECT_TRUE(gamedata::HasGameData(XPathText(game)));
 }
 
 TEST_F(GameDataTest, AppliesUserLayout) {
-    const std::string resources = (root / "Ballance.app" / "Contents" / "Resources").string() + "/";
-    const std::string user = (root / "Support" / "Ballance").string() + "/";
+    const XText resources = XPathText((root / "Ballance.app" / "Contents" / "Resources")) + "/";
+    const XText user = XPathText((root / "Support" / "Ballance")) + "/";
     CGameConfig config;
-    config.SetRuntimeBasePath(resources.c_str());
-    userlayout::Apply(config, resources.c_str(), user.c_str());
+    config.SetRuntimeBasePath(resources.CStr());
+    userlayout::Apply(config, resources.CStr(), user.CStr());
 
     XString path;
     ASSERT_TRUE(config.ResolvePath(eConfigPath, path));
-    EXPECT_EQ(fs::path(path.CStr()), fs::path(user) / "Player.ini");
+    EXPECT_EQ(fs::path(path.CStr()), fs::path(user.CStr()) / "Player.ini");
     ASSERT_TRUE(config.ResolvePath(eLogPath, path));
-    EXPECT_EQ(fs::path(path.CStr()), fs::path(user) / "Player.log");
+    EXPECT_EQ(fs::path(path.CStr()), fs::path(user.CStr()) / "Player.log");
     ASSERT_TRUE(config.ResolvePath(eDataPath, path));
-    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(user) / "Game");
+    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(user.CStr()) / "Game");
     ASSERT_TRUE(config.ResolvePath(eBitmapPath, path));
-    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(user) / "Game" / "Textures");
+    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(user.CStr()) / "Game" / "Textures");
     ASSERT_TRUE(config.ResolvePath(eBuildingBlockPath, path));
-    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(resources) / "BuildingBlocks");
+    EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(resources.CStr()) / "BuildingBlocks");
 }
 
 TEST_F(GameDataTest, SeedsUserConfigOnce) {
@@ -147,12 +148,12 @@ TEST_F(GameDataTest, SeedsUserConfigOnce) {
     Write(resources / "Player.ini", "[Graphics]\nWidth = 1024\n");
     fs::create_directories(user);
 
-    const std::string config = (user / "Player.ini").string();
-    ASSERT_TRUE(userlayout::SeedConfig(resources.string().c_str(), config.c_str()));
+    const XText config = XPathText((user / "Player.ini"));
+    ASSERT_TRUE(userlayout::SeedConfig(XPathText(resources).CStr(), config.CStr()));
     EXPECT_EQ(Read(user / "Player.ini"), "[Graphics]\nWidth = 1024\n");
 
     Write(user / "Player.ini", "[Graphics]\nWidth = 800\n");
-    ASSERT_TRUE(userlayout::SeedConfig(resources.string().c_str(), config.c_str()));
+    ASSERT_TRUE(userlayout::SeedConfig(XPathText(resources).CStr(), config.CStr()));
     EXPECT_EQ(Read(user / "Player.ini"), "[Graphics]\nWidth = 800\n");
 }
 
@@ -161,15 +162,15 @@ TEST_F(GameDataTest, DetectsAppBundleWithoutGameData) {
     const fs::path contents = root / "Ballance.app" / "Contents";
     fs::create_directories(contents / "MacOS");
     fs::create_directories(contents / "Resources");
-    const std::string resources = (contents / "Resources").string() + "/";
-    EXPECT_TRUE(userlayout::UsesUserData(resources.c_str()));
+    const XText resources = XPathText((contents / "Resources")) + "/";
+    EXPECT_TRUE(userlayout::UsesUserData(resources.CStr()));
 
     // A private build that embeds the game data keeps its in-bundle layout.
     Write(contents / "Resources" / "base.cmo", "cmo");
-    EXPECT_FALSE(userlayout::UsesUserData(resources.c_str()));
+    EXPECT_FALSE(userlayout::UsesUserData(resources.CStr()));
 
     // A plain folder package is not a bundle.
     fs::create_directories(root / "Ballance" / "Bin");
-    EXPECT_FALSE(userlayout::UsesUserData((root / "Ballance" / "Bin").string().c_str()));
+    EXPECT_FALSE(userlayout::UsesUserData(XPathText((root / "Ballance" / "Bin")).CStr()));
 }
 #endif

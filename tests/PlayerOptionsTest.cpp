@@ -1,3 +1,5 @@
+#include "XText.h"
+#include "XPathText.h"
 #include <gtest/gtest.h>
 #include <filesystem>
 
@@ -114,7 +116,7 @@ TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
     fs::remove_all(testRoot);
     fs::create_directories(testRoot);
 
-    std::string cmdline;
+    XText cmdline;
     for (const auto &testCase : kPathOptionCases) {
         fs::path valuePath = testRoot / testCase.value;
         if (testCase.category >= eRootPath)
@@ -122,18 +124,18 @@ TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
 
         cmdline += testCase.option;
         cmdline += " \"";
-        cmdline += valuePath.string();
+        cmdline += XPathText(valuePath);
         cmdline += "\" ";
     }
 
-    CmdlineParser parser(cmdline.c_str());
+    CmdlineParser parser(cmdline.CStr());
     CGameConfig config;
 
     playeroptions::ApplyPathOptions(config, parser);
 
     for (const auto &testCase : kPathOptionCases) {
         fs::path valuePath = testRoot / testCase.value;
-        EXPECT_STREQ(config.GetPath(testCase.category), valuePath.string().c_str()) << testCase.option;
+        EXPECT_STREQ(config.GetPath(testCase.category), XPathText(valuePath).CStr()) << testCase.option;
         EXPECT_TRUE(playeroptions::HasPathOption(testCase.option)) << testCase.option;
     }
 
@@ -155,33 +157,33 @@ TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirector
         {"--data-path", eDataPath, "missing-data"},
     };
 
-    std::string cmdline;
+    XText cmdline;
     for (const auto &testCase : directoryPathOptions) {
         fs::path valuePath = testRoot / testCase.value;
         cmdline += testCase.option;
         cmdline += " \"";
-        cmdline += valuePath.string();
+        cmdline += XPathText(valuePath);
         cmdline += "\" ";
     }
 
-    CmdlineParser parser(cmdline.c_str());
+    CmdlineParser parser(cmdline.CStr());
     CGameConfig config;
 
     playeroptions::ApplyPathOptions(config, parser);
 
     for (const auto &testCase : directoryPathOptions) {
         fs::path valuePath = testRoot / testCase.value;
-        EXPECT_STREQ(config.GetPath(testCase.category), valuePath.string().c_str()) << testCase.option;
+        EXPECT_STREQ(config.GetPath(testCase.category), XPathText(valuePath).CStr()) << testCase.option;
     }
 }
 
 TEST(PlayerOptionsTest, CompositionPathDoesNotRecomputeRootDerivedPaths) {
     CmdlineParser parser("--cmo custom.cmo");
     CGameConfig config;
-    const std::string rootPath = config.GetPath(eRootPath);
-    const std::string dataPath = config.GetPath(eDataPath);
-    const std::string soundPath = config.GetPath(eSoundPath);
-    const std::string bitmapPath = config.GetPath(eBitmapPath);
+    const XText rootPath = config.GetPath(eRootPath);
+    const XText dataPath = config.GetPath(eDataPath);
+    const XText soundPath = config.GetPath(eSoundPath);
+    const XText bitmapPath = config.GetPath(eBitmapPath);
 
     playeroptions::ApplyPathOptions(config, parser);
 
@@ -201,19 +203,19 @@ TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
     fs::create_directories(testRoot / "Sounds");
     fs::create_directories(testRoot / "Textures");
 
-    std::string cmdline = "--root-path \"" + testRoot.string() + "\"";
-    CmdlineParser parser(cmdline.c_str());
+    XText cmdline = "--root-path \"" + XPathText(testRoot) + "\"";
+    CmdlineParser parser(cmdline.CStr());
     CGameConfig config;
 
     playeroptions::ApplyPathOptions(config, parser);
 
-    EXPECT_STREQ(config.GetPath(ePluginPath), utils::JoinPath(testRoot.string().c_str(), "Plugins\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eRenderEnginePath), utils::JoinPath(testRoot.string().c_str(), "RenderEngines\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eManagerPath), utils::JoinPath(testRoot.string().c_str(), "Managers\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eBuildingBlockPath), utils::JoinPath(testRoot.string().c_str(), "BuildingBlocks\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eSoundPath), utils::JoinPath(testRoot.string().c_str(), "Sounds\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eBitmapPath), utils::JoinPath(testRoot.string().c_str(), "Textures\\", true).CStr());
-    EXPECT_STREQ(config.GetPath(eDataPath), utils::JoinPath(testRoot.string().c_str(), "", true).CStr());
+    EXPECT_STREQ(config.GetPath(ePluginPath), utils::JoinPath(XPathText(testRoot).CStr(), "Plugins\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eRenderEnginePath), utils::JoinPath(XPathText(testRoot).CStr(), "RenderEngines\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eManagerPath), utils::JoinPath(XPathText(testRoot).CStr(), "Managers\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eBuildingBlockPath), utils::JoinPath(XPathText(testRoot).CStr(), "BuildingBlocks\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eSoundPath), utils::JoinPath(XPathText(testRoot).CStr(), "Sounds\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eBitmapPath), utils::JoinPath(XPathText(testRoot).CStr(), "Textures\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eDataPath), utils::JoinPath(XPathText(testRoot).CStr(), "", true).CStr());
 
     fs::remove_all(testRoot);
 }
@@ -221,20 +223,20 @@ TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
 TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTruncation) {
     // The root fits in MAX_PATH; its Plugins directory does not.
     const fs::path temp = fs::temp_directory_path();
-    std::string longName(static_cast<size_t>(MAX_PATH) - 8 - temp.string().size(), 'r');
-    fs::path testRoot = temp / longName;
-    std::string rootString = testRoot.string();
-    ASSERT_LT(rootString.size(), static_cast<size_t>(MAX_PATH));
+    XText longName(static_cast<size_t>(MAX_PATH) - 8 - XPathText(temp).Size(), 'r');
+    fs::path testRoot = temp / longName.CStr();
+    XText rootString = XPathText(testRoot);
+    ASSERT_LT(rootString.Size(), static_cast<size_t>(MAX_PATH));
 
-    std::string cmdline = "--root-path \"" + rootString + "\"";
-    CmdlineParser parser(cmdline.c_str());
+    XText cmdline = "--root-path \"" + rootString + "\"";
+    CmdlineParser parser(cmdline.CStr());
     CGameConfig config;
 
     playeroptions::ApplyPathOptions(config, parser);
 
-    std::string expectedPluginPath = utils::JoinPath(rootString.c_str(), "Plugins\\", true).CStr();
-    ASSERT_GT(expectedPluginPath.size(), static_cast<size_t>(MAX_PATH));
-    EXPECT_STREQ(config.GetPath(ePluginPath), expectedPluginPath.c_str());
+    XText expectedPluginPath = utils::JoinPath(rootString.CStr(), "Plugins\\", true).CStr();
+    ASSERT_GT(expectedPluginPath.Size(), static_cast<size_t>(MAX_PATH));
+    EXPECT_STREQ(config.GetPath(ePluginPath), expectedPluginPath.CStr());
 }
 
 TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
@@ -247,15 +249,15 @@ TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
     fs::create_directories(testRoot / "Textures");
     fs::create_directories(customPlugins);
 
-    std::string cmdline = "--root-path \"" + testRoot.string() + "\" --plugin-path \"" + customPlugins.string() + "\"";
-    CmdlineParser parser(cmdline.c_str());
+    XText cmdline = "--root-path \"" + XPathText(testRoot) + "\" --plugin-path \"" + XPathText(customPlugins) + "\"";
+    CmdlineParser parser(cmdline.CStr());
     CGameConfig config;
 
     playeroptions::ApplyPathOptions(config, parser);
 
-    EXPECT_STREQ(config.GetPath(ePluginPath), customPlugins.string().c_str());
+    EXPECT_STREQ(config.GetPath(ePluginPath), XPathText(customPlugins).CStr());
 
-    EXPECT_STREQ(config.GetPath(eRenderEnginePath), utils::JoinPath(testRoot.string().c_str(), "RenderEngines\\", true).CStr());
+    EXPECT_STREQ(config.GetPath(eRenderEnginePath), utils::JoinPath(XPathText(testRoot).CStr(), "RenderEngines\\", true).CStr());
 
     fs::remove_all(testRoot);
     fs::remove_all(customPlugins);
@@ -282,8 +284,8 @@ TEST(PlayerOptionsTest, NamedRasterizerOverridesConfig) {
 TEST(PlayerOptionsTest, SupportsAutomaticAndNamedGraphicsSelection) {
     for (const char *name : {"auto", "opengl", "webgpu"}) {
         CGameConfig config;
-        std::string command = std::string("--rasterizer ") + name;
-        CmdlineParser parser(command.c_str());
+        XText command = XText("--rasterizer ") + name;
+        CmdlineParser parser(command.CStr());
         ASSERT_TRUE(playeroptions::ApplyConfigOptions(config, parser));
         EXPECT_STREQ(config.rasterizer.CStr(), name);
     }
