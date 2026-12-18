@@ -38,6 +38,11 @@ function(add_player_test test_name)
 
     set_target_properties(${test_name} PROPERTIES FOLDER "Tests")
 
+    if (WIN32)
+        # Parallel post-build steps copy runtime DLLs next to each executable.
+        set_target_properties(${test_name} PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${test_name}")
+    endif ()
     if (COMMAND ckre_copy_runtime_dependencies)
         ckre_copy_runtime_dependencies(${test_name})
     endif ()
