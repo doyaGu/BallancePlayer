@@ -205,6 +205,14 @@ Player[.exe] [OPTIONS]
 - `--bitmap-path <dir>`：设置贴图/位图目录。
 - `--data-path <dir>`：设置数据目录，用于解析 `base.cmo` 等相对 composition 文件。
 
+## Windows 主线程调度实验
+
+Player 默认由系统调度。对比解锁帧率后的表现时，可在启动前设置
+`BALLANCE_PREFER_FAST_CORE=1`。支持该功能的 Windows 构建会在主循环期间
+通过线程 CPU 集请求高性能核心中调度等级并列最高的全部逻辑处理器。
+已有 CPU 限制时跳过，退出主循环时清除本次选择。调试日志会记录请求结果。
+请同时比较 FPS 和 P99，所选核心繁忙时可能出现更长的慢帧。
+
 ## 版本说明
 
 BallancePlayer 与 Ballanced 及各引擎/模块仓库分别独立版本化。`VERSION` 中的四段版本号用于构建元数据，发布说明可能省略末尾的 `.0`。Ballanced 发布会固定到一个明确的 Player 提交，并使用自己的发布标签。

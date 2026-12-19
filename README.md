@@ -211,6 +211,16 @@ Player[.exe] [OPTIONS]
 - `--bitmap-path <dir>`: Set the texture/bitmap directory.
 - `--data-path <dir>`: Set the data directory used to resolve relative composition files such as `base.cmo`.
 
+## Windows scheduling experiment
+
+Player uses the system scheduler by default. For an uncapped frame-time
+comparison, set `BALLANCE_PREFER_FAST_CORE=1` before launching Player.
+On supported Windows builds the main loop requests all logical processors
+tied for the highest scheduling class among the fastest cores. It leaves existing CPU
+restrictions alone and clears its selection on exit. The debug log reports
+whether the request succeeded. Compare P99 as well as FPS. Contention on
+the selected cores can increase frame-time spikes.
+
 ## Versioning
 
 BallancePlayer is versioned independently from Ballanced and the engine/module repositories. The four-part value in `VERSION` is used for build metadata; release notes may omit a trailing `.0`. A Ballanced release pins an exact Player commit and has its own release tag.

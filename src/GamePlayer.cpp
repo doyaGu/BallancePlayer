@@ -15,6 +15,7 @@
 #endif
 #include "Logger.h"
 #include "PlayerSdlShortcuts.h"
+#include "PlayerThreadScheduling.h"
 #include "Utils.h"
 #include "UserLayout.h"
 #include "InterfaceManager.h"
@@ -491,6 +492,12 @@ EM_ASYNC_JS(void, WaitForBrowserFrame, (), {
 
 void CGamePlayer::Run()
 {
+#ifdef BALLANCE_HAS_CPU_SETS
+    player_scheduling::ScopedPreferredCores preferred;
+    const char *setting = SDL_getenv("BALLANCE_PREFER_FAST_CORE");
+    if (setting && !SDL_strcmp(setting, "1"))
+        CLogger::Get().Debug("Preferred cores %s", preferred.Apply() ? "selected" : "unavailable");
+#endif
     while (Update())
     {
 #ifdef __EMSCRIPTEN__
