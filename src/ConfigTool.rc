@@ -84,7 +84,9 @@ BEGIN
     CONTROL         "Skip Opening Animation",IDC_CHECK_SKIPOPENING,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,16,252,280,10
     CONTROL         "Apply Script Hotfixes",IDC_CHECK_APPLYHOTFIX,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,16,263,280,10
+                    BS_AUTOCHECKBOX | WS_TABSTOP,16,263,135,10
+    CONTROL         "Fix Life HUD",IDC_CHECK_FIXLIFEHUD,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,155,263,141,10
     CONTROL         "Unlock Framerate",IDC_CHECK_UNLOCKFRAMERATE,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,16,274,280,10
     CONTROL         "Unlock Widescreen (Non-4:3)",IDC_CHECK_UNLOCKWIDESCREEN,
@@ -162,6 +164,7 @@ STRINGTABLE DISCARDABLE
 BEGIN
     IDS_SKIP_OPENING        "Skip Opening Animation"
     IDS_APPLY_HOTFIX        "Apply Script Hotfixes"
+    IDS_FIX_LIFE_HUD    "Fix Life HUD"
     IDS_UNLOCK_FRAMERATE    "Unlock Framerate"
     IDS_UNLOCK_WIDESCREEN   "Unlock Widescreen (Non-4:3)"
     IDS_UNLOCK_HIGHRES      "Unlock High Resolution (>1600)"
@@ -227,6 +230,7 @@ BEGIN
     IDS_CN_UI_CHINESE       "中文"
     IDS_CN_SKIP_OPENING     "跳过开场动画"
     IDS_CN_APPLY_HOTFIX     "应用脚本热修复"
+    IDS_CN_FIX_LIFE_HUD    "修复生命栏位置"
     IDS_CN_UNLOCK_FRAMERATE "解锁帧率限制"
     IDS_CN_UNLOCK_WIDESCREEN "解锁宽屏支持 (非4:3)"
     IDS_CN_UNLOCK_HIGHRES   "解锁高分辨率 (>1600)"
@@ -267,6 +271,7 @@ BEGIN
     IDS_TIP_GAME_LANGUAGE   "Choose the game language ID written to Player.ini."
     IDS_TIP_SKIP_OPENING    "Skip the opening animation when the game starts."
     IDS_TIP_APPLY_HOTFIX    "Apply built-in script fixes before gameplay starts."
+    IDS_TIP_FIX_LIFE_HUD "Keep the life bar aligned when gaining or losing a life. Requires script hotfixes."
     IDS_TIP_UNLOCK_FRAMERATE "Remove the original frame-rate cap."
     IDS_TIP_UNLOCK_WIDESCREEN "Allow non-4:3 display modes."
     IDS_TIP_UNLOCK_HIGHRES  "Allow resolutions wider than the original high-resolution limit."
@@ -296,6 +301,7 @@ BEGIN
     IDS_CN_TIP_GAME_LANGUAGE "选择写入 Player.ini 的游戏语言 ID。"
     IDS_CN_TIP_SKIP_OPENING "启动游戏时跳过开场动画。"
     IDS_CN_TIP_APPLY_HOTFIX "进入游戏前应用内置脚本修复。"
+    IDS_CN_TIP_FIX_LIFE_HUD "获得或失去生命时保持生命栏对齐。需要启用脚本热修复。"
     IDS_CN_TIP_UNLOCK_FRAMERATE "移除原始帧率限制。"
     IDS_CN_TIP_UNLOCK_WIDESCREEN "允许非 4:3 显示模式。"
     IDS_CN_TIP_UNLOCK_HIGHRES "允许超过原始高分辨率限制的宽度。"

@@ -43,6 +43,7 @@
 #define IDS_UI_CHINESE                  1055
 #define IDS_SKIP_OPENING                1056
 #define IDS_APPLY_HOTFIX                1057
+#define IDS_FIX_LIFE_HUD                1093
 #define IDS_UNLOCK_FRAMERATE            1058
 #define IDS_UNLOCK_WIDESCREEN           1059
 #define IDS_UNLOCK_HIGHRES              1060
@@ -71,6 +72,7 @@
 #define IDS_TIP_GAME_LANGUAGE           1083
 #define IDS_TIP_SKIP_OPENING            1084
 #define IDS_TIP_APPLY_HOTFIX            1085
+#define IDS_TIP_FIX_LIFE_HUD            1094
 #define IDS_TIP_UNLOCK_FRAMERATE        1086
 #define IDS_TIP_UNLOCK_WIDESCREEN       1087
 #define IDS_TIP_UNLOCK_HIGHRES          1088
@@ -118,6 +120,7 @@
 #define IDS_CN_UI_CHINESE               2055
 #define IDS_CN_SKIP_OPENING             2056
 #define IDS_CN_APPLY_HOTFIX             2057
+#define IDS_CN_FIX_LIFE_HUD             2093
 #define IDS_CN_UNLOCK_FRAMERATE         2058
 #define IDS_CN_UNLOCK_WIDESCREEN        2059
 #define IDS_CN_UNLOCK_HIGHRES           2060
@@ -146,6 +149,7 @@
 #define IDS_CN_TIP_GAME_LANGUAGE        2083
 #define IDS_CN_TIP_SKIP_OPENING         2084
 #define IDS_CN_TIP_APPLY_HOTFIX         2085
+#define IDS_CN_TIP_FIX_LIFE_HUD         2094
 #define IDS_CN_TIP_UNLOCK_FRAMERATE     2086
 #define IDS_CN_TIP_UNLOCK_WIDESCREEN    2087
 #define IDS_CN_TIP_UNLOCK_HIGHRES       2088
@@ -175,6 +179,7 @@
 #define IDC_COMBO_LANG                  2301
 #define IDC_CHECK_SKIPOPENING           2302
 #define IDC_CHECK_APPLYHOTFIX           2303
+#define IDC_CHECK_FIXLIFEHUD            2309
 #define IDC_CHECK_UNLOCKFRAMERATE       2304
 #define IDC_CHECK_UNLOCKWIDESCREEN      2305
 #define IDC_CHECK_UNLOCKHIGHRES         2306
@@ -215,6 +220,7 @@
 #define IDC_CONFIG_alwaysHandleInput    IDC_CHECK_ALWAYSHANDLEINPUT
 #define IDC_CONFIG_skipOpening          IDC_CHECK_SKIPOPENING
 #define IDC_CONFIG_applyHotfix          IDC_CHECK_APPLYHOTFIX
+#define IDC_CONFIG_fixLifeHud           IDC_CHECK_FIXLIFEHUD
 #define IDC_CONFIG_unlockFramerate      IDC_CHECK_UNLOCKFRAMERATE
 #define IDC_CONFIG_unlockWidescreen     IDC_CHECK_UNLOCKWIDESCREEN
 #define IDC_CONFIG_unlockHighResolution IDC_CHECK_UNLOCKHIGHRES

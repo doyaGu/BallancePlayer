@@ -75,6 +75,7 @@ TEST_F(GameConfigTest, DefaultConstructor) {
     EXPECT_FALSE(config.alwaysHandleInput);
     EXPECT_FALSE(config.skipOpening);
     EXPECT_TRUE(config.applyHotfix);
+    EXPECT_TRUE(config.fixLifeHud);
     EXPECT_FALSE(config.unlockFramerate);
     EXPECT_FALSE(config.unlockWidescreen);
     EXPECT_FALSE(config.unlockHighResolution);
@@ -263,6 +264,7 @@ TEST_F(GameConfigTest, SaveToIni) {
     config.langId = 3;
     config.borderless = true;
     config.unlockWidescreen = true;
+    config.fixLifeHud = false;
     config.debug = true;
     config.rookie = true;
     
@@ -293,6 +295,7 @@ TEST_F(GameConfigTest, SaveToIni) {
     EXPECT_EQ(config2.langId, 3);
     EXPECT_TRUE(config2.borderless);
     EXPECT_TRUE(config2.unlockWidescreen);
+    EXPECT_FALSE(config2.fixLifeHud);
     EXPECT_TRUE(config2.debug);
     EXPECT_TRUE(config2.rookie);
 }

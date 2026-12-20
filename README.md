@@ -135,6 +135,7 @@ The `Player.ini` file contains several settings that control the behavior of the
   - `0`: Disabled.
   - `1`: Enabled.
 - `ApplyHotfix`: Controls whether hotfixes are applied.
+- `FixLifeHud`: Keeps the life bar aligned when gaining or losing a life. Enabled by default. Requires `ApplyHotfix`.
   - `0`: Disabled.
   - `1`: Enabled.
 - `UnlockFramerate`: Unlocks the frame rate limitation.
@@ -176,6 +177,7 @@ Player.exe [OPTIONS]
 - `-l <lang>`, `--lang <lang>`: Set the game language.
 - `--skip-opening`: Skip the opening animation.
 - `--disable-hotfix`: Disable script hotfixes.
+- `--disable-life-hud-fix`: Disable the life bar position fix.
 - `-u`, `--unlock-framerate`: Unlock the frame rate limitation.
 - `--unlock-widescreen`: Unlock non-4:3 resolutions.
 - `--unlock-high-resolution`: Unlock resolutions higher than 1600x1200.

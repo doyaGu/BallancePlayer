@@ -383,16 +383,81 @@ static bool SkipOpeningAnimation(CKBehavior *defaultLevel, CKBehavior *synchToSc
     return true;
 }
 
+static bool UsesPrototypeFunction(CKBehavior *behavior)
+{
+    CKBehaviorPrototype *prototype = behavior ? behavior->GetPrototype() : NULL;
+    return prototype && prototype->GetFunction() && behavior->GetFunction() == prototype->GetFunction();
+}
+
+static int ReadLifeEndPosition(const CKBehaviorContext &ctx)
+{
+    CKBehavior *convert = ctx.Behavior;
+    CKBehavior *setSprite = scriptutils::GetBehavior(convert->GetParent(), "TT Set_2DSprite");
+    CKBeObject *target = setSprite ? setSprite->GetTarget() : NULL;
+    Vx2DVector position;
+    // The sprite's homogeneous coordinates can be relative to a parent or
+    // viewport. Dividing its screen position by the window size causes drift.
+    if (!CKIsChildClassOf(target, CKCID_2DENTITY) ||
+        static_cast<CK2dEntity *>(target)->GetPosition(position, TRUE) != CK_OK)
+        return convert->GetPrototype()->GetFunction()(ctx);
+
+    convert->ActivateInput(0, FALSE);
+    convert->SetOutputParameterValue(0, &position.x);
+    convert->SetOutputParameterValue(1, &position.y);
+    convert->SetOutputParameterValue(2, &position);
+    convert->ActivateOutput(0);
+    return CKBR_OK;
+}
+
+static int LoadWithHudFix(const CKBehaviorContext &ctx)
+{
+    CKBehavior *load = ctx.Behavior;
+    const int result = load->GetPrototype()->GetFunction()(ctx);
+    if (!load->IsOutputActive(0))
+        return result;
+
+    const char *path = static_cast<const char *>(load->GetInputParameterReadDataPtr(0));
+    const char *separator = utils::FindLastPathSeparator(path);
+    if (!path || _stricmp(separator ? separator + 1 : path, "Gameplay.nmo") != 0)
+        return result;
+
+    CKBehavior *energy = static_cast<CKBehavior *>(
+        ctx.Context->GetObjectByNameAndClass("Gameplay_Energy", CKCID_BEHAVIOR));
+    if (!energy)
+        return result;
+
+    // Both gaining and losing a life run a graph with this name.
+    CKBehavior *move = NULL;
+    while ((move = scriptutils::GetBehavior(energy, "Move LifeEnd", move)) != NULL)
+    {
+        CKBehavior *convert = scriptutils::GetBehavior(move, "TT ConvertPixel-Homogen");
+        if (UsesPrototypeFunction(convert) && convert->GetOutputParameterCount() == 3)
+            convert->SetFunction(ReadLifeEndPosition);
+    }
+    return result;
+}
+
 bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedFile)
 {
     if (!level || !resolvedFile || !*resolvedFile)
         return false;
 
-    CKBehavior *defaultLevel = scriptutils::GetBehavior(level->ComputeObjectList(CKCID_BEHAVIOR), "Default Level");
+    const XObjectPointerArray &behaviors = level->ComputeObjectList(CKCID_BEHAVIOR);
+    CKBehavior *defaultLevel = scriptutils::GetBehavior(behaviors, "Default Level");
     if (!defaultLevel)
     {
         CLogger::Get().Warn("Unable to find Default Level");
         return false;
+    }
+
+    if (config.fixLifeHud)
+    {
+        // Gameplay.nmo is loaded after the base composition, and again on reload.
+        CKBehavior *manager = scriptutils::GetBehavior(behaviors, "Loading_Manager");
+        CKBehavior *graph = manager ? scriptutils::GetBehavior(manager, "Load_Object") : NULL;
+        CKBehavior *load = graph ? scriptutils::GetBehavior(graph, "Object Load") : NULL;
+        if (UsesPrototypeFunction(load))
+            load->SetFunction(LoadWithHudFix);
     }
 
     PatchReplacePathRoot(defaultLevel, resolvedFile);
