@@ -144,6 +144,7 @@ ctest --preset player-runtime-win32-release
   - `0`：禁用。
   - `1`：启用。
 - `ApplyHotfix`：控制是否应用热修复。
+- `FixLifeHud`：修复获得或失去生命时生命栏的位置偏移。默认开启，需启用 `ApplyHotfix`。
   - `0`：禁用。
   - `1`：启用。
 - `UnlockFramerate`：解锁帧率限制。
@@ -185,6 +186,7 @@ Player[.exe] [OPTIONS]
 - `-l <lang>`, `--lang <lang>`：设置游戏语言。
 - `--skip-opening`：跳过开场动画。
 - `--disable-hotfix`：禁用脚本热修复。
+- `--disable-life-hud-fix`：禁用生命栏位置修复。
 - `-u`, `--unlock-framerate`：解除帧率限制。
 - `--unlock-widescreen`：解锁非 4:3 分辨率。
 - `--unlock-high-resolution`：解锁高于 1600x1200 的分辨率。

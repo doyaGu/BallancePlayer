@@ -43,6 +43,14 @@ const PathOptionCase kPathOptionCases[] = {
 };
 }
 
+TEST(PlayerOptionsTest, DisablesLifeHudFixIndependently) {
+    CmdlineParser parser("--disable-life-hud-fix");
+    CGameConfig config;
+    playeroptions::ApplyConfigOptions(config, parser);
+    EXPECT_FALSE(config.fixLifeHud);
+    EXPECT_TRUE(config.applyHotfix);
+}
+
 TEST(PlayerOptionsTest, AppliesConfigOptionsFromLongAndShortOptions) {
     CmdlineParser parser("--verbose --width=800 --height 600 --clip-cursor -C");
     CGameConfig config;

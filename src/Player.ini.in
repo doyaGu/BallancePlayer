@@ -23,6 +23,7 @@ AlwaysHandleInput = 0
 Language = 1
 SkipOpening = 0
 ApplyHotfix = 1
+FixLifeHud = 1
 UnlockFramerate = 0
 UnlockWidescreen = 0
 UnlockHighResolution = 0
