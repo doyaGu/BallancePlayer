@@ -407,6 +407,97 @@ static int ReadLifeEndPosition(const CKBehaviorContext &ctx)
     return CKBR_OK;
 }
 
+static int SetLoadingBarSize(const CKBehaviorContext &ctx)
+{
+    // The loading script restores the sprite before sending its first size update.
+    CKBehavior *sprite = ctx.Behavior;
+    CKBeObject *target = sprite->GetTarget();
+    if (CKIsChildClassOf(target, CKCID_2DENTITY))
+        static_cast<CK2dEntity *>(target)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
+    return sprite->GetPrototype()->GetFunction()(ctx);
+}
+
+static int ConvertHighscoreOffset(const CKBehaviorContext &ctx)
+{
+    // The name column uses a distance from the row's left edge, not a screen position.
+    CKBehavior *convert = ctx.Behavior;
+    Vx2DVector offset;
+    convert->GetInputParameterValue(0, &offset);
+    offset *= ctx.CurrentRenderContext->Get2dRect().GetSize();
+    convert->ActivateInput(0, FALSE);
+    convert->SetOutputParameterValue(0, &offset.x);
+    convert->SetOutputParameterValue(1, &offset.y);
+    convert->SetOutputParameterValue(2, &offset);
+    convert->ActivateOutput(0);
+    return CKBR_OK;
+}
+
+static void FitMenu(const CKBehaviorContext &ctx)
+{
+    CKRenderContext *render = ctx.CurrentRenderContext;
+    const VxRect layout = render->Get2dRect();
+    if (layout.GetWidth() <= 0)
+        return;
+
+    // Expand the menu up to a 16:9 composition. Keep the original row centers.
+    const float width = XMin((float)render->GetWidth(), layout.GetHeight() * 16.0f / 9.0f);
+    const float scale = width / layout.GetWidth();
+    const XObjectPointerArray &entities = ctx.Context->GetObjectListByType(CKCID_2DENTITY, FALSE);
+    for (int i = 0; i < entities.Size(); ++i)
+    {
+        CK2dEntity *entity = static_cast<CK2dEntity *>(entities[i]);
+        const XString name(entity->GetName());
+        if (entity->GetParent())
+            continue;
+        if (name == "Blackfade" || name == "Menu_Zone_Black")
+        {
+            entity->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
+            continue;
+        }
+
+        VxRect rect;
+        // The end-of-level script positions its highlight at the original row coordinates.
+        if (scale <= 1 || !name.StartsWith("M_") || name.StartsWith("M_Score_") ||
+            entity->GetHomogeneousRect(rect) != CK_OK)
+            continue;
+        const float center = .5f + (rect.GetHCenter() - .5f) * scale;
+        float sx = scale, sy = 1;
+        if (name.StartsWith("M_Main_But_") || name.StartsWith("M_Options_But_") ||
+            name.StartsWith("M_Pause_But_") || name.EndsWith("_Back"))
+            sy = scale;
+        else if (name.StartsWith("M_Start_But_"))
+            sy = XMin(scale, 1.1f);
+        else if (name.StartsWith("M_Highscore_Number") || name.StartsWith("M_Highscore_But_") ||
+                 name.StartsWith("M_Credits_Logo"))
+            sx = 1;
+        rect.SetCenter(center, rect.GetVCenter(), rect.GetWidth() * sx * .5f, rect.GetHeight() * sy * .5f);
+        entity->SetHomogeneousRect(rect);
+    }
+
+    CKBehavior *scores = static_cast<CKBehavior *>(
+        ctx.Context->GetObjectByNameAndClass("Menu_Highscore", CKCID_BEHAVIOR));
+    CKBehavior *init = scores ? scriptutils::GetBehavior(scores, "Init") : NULL;
+    CKBehavior *convert = init ? scriptutils::GetBehavior(init, "TT ConvertPixel-Homogen") : NULL;
+    if (UsesPrototypeFunction(convert) && convert->GetOutputParameterCount() == 3)
+        convert->SetFunction(ConvertHighscoreOffset);
+}
+
+static void AnchorHud(CKContext *context)
+{
+    const XObjectPointerArray &entities = context->GetObjectListByType(CKCID_2DENTITY, FALSE);
+    for (int i = 0; i < entities.Size(); ++i)
+    {
+        CK2dEntity *entity = static_cast<CK2dEntity *>(entities[i]);
+        const XString name(entity->GetName());
+        if (entity->GetParent())
+            continue;
+        if (name.StartsWith("Interface_Points_"))
+            entity->ModifyFlags(CK_2DENTITY_ANCHORCAMERAFIT | CK_2DENTITY_STICKLEFT, CK_2DENTITY_STICKRIGHT);
+        else if (name.StartsWith("Interface_Life_"))
+            entity->ModifyFlags(CK_2DENTITY_ANCHORCAMERAFIT | CK_2DENTITY_STICKRIGHT, CK_2DENTITY_STICKLEFT);
+    }
+}
+
 template <bool FixLifeHud>
 static int LoadWithHudFix(const CKBehaviorContext &ctx)
 {
@@ -420,18 +511,12 @@ static int LoadWithHudFix(const CKBehaviorContext &ctx)
         return result;
     const char *separator = utils::FindLastPathSeparator(path);
     const XString file(separator ? separator + 1 : path);
-    // LaunchScene restores the base flags. Menu.nmo adds the Twilight Zone fade.
-    if (file.ICompare("Menu.nmo") == 0 && ctx.CurrentRenderContext &&
-        (ctx.CurrentRenderContext->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA))
-    {
-        const char *overlays[] = {"Blackfade", "Menu_Zone_Black"};
-        for (const char *name : overlays)
-        {
-            CKObject *overlay = ctx.Context->GetObjectByNameAndClass((CKSTRING)name, CKCID_2DENTITY);
-            if (overlay)
-                static_cast<CK2dEntity *>(overlay)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
-        }
-    }
+    const bool fit = ctx.CurrentRenderContext &&
+        (ctx.CurrentRenderContext->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA);
+    if (fit && file.ICompare("Menu.nmo") == 0)
+        FitMenu(ctx);
+    if (fit && file.ICompare("Camera.nmo") == 0)
+        AnchorHud(ctx.Context);
     if (!FixLifeHud || file.ICompare("Gameplay.nmo") != 0)
         return result;
 
@@ -465,9 +550,17 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
     }
 
     CKRenderContext *render = level->GetRenderContext(0);
-    if (config.fixLifeHud || (render && (render->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA)))
+    const bool fit = render && (render->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA);
+    if (fit)
     {
-        // Menu.nmo and Gameplay.nmo are loaded after the base composition.
+        CKBehavior *screen = scriptutils::GetBehavior(behaviors, "Loading_Screen");
+        CKBehavior *bar = screen ? scriptutils::GetBehavior(screen, "TT Set_2DSprite") : NULL;
+        if (UsesPrototypeFunction(bar))
+            bar->SetFunction(SetLoadingBarSize);
+    }
+    if (config.fixLifeHud || fit)
+    {
+        // Menu, camera and gameplay objects are loaded after the base composition.
         CKBehavior *manager = scriptutils::GetBehavior(behaviors, "Loading_Manager");
         CKBehavior *graph = manager ? scriptutils::GetBehavior(manager, "Load_Object") : NULL;
         CKBehavior *load = graph ? scriptutils::GetBehavior(graph, "Object Load") : NULL;
