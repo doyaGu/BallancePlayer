@@ -476,16 +476,42 @@ void ResizeMenu(CKRenderContext *render, float previousScale, float scale)
     }
 }
 
+static void FitOverlay(CKContext *context, const char *name)
+{
+    CKObject *overlay = context->GetObjectByNameAndClass((CKSTRING)name, CKCID_2DENTITY);
+    if (overlay)
+        static_cast<CK2dEntity *>(overlay)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
+}
+
+static void FitIntro(CKContext *context)
+{
+    FitOverlay(context, "Blackfade");
+    FitOverlay(context, "Black");
+    FitOverlay(context, "White");
+
+    // The clouds travel outside the 4:3 frame. Give each side mask a full
+    // frame of coverage without moving its inner edge or scaling the logo.
+    const char *sides[] = {"Rand_links", "Rand_rechts"};
+    for (int i = 0; i < 2; ++i)
+    {
+        CK2dEntity *side = static_cast<CK2dEntity *>(
+            context->GetObjectByNameAndClass((CKSTRING)sides[i], CKCID_2DENTITY));
+        VxRect rect;
+        if (!side || side->GetHomogeneousRect(rect) != CK_OK)
+            continue;
+        if (i == 0)
+            rect.left = rect.right - 1.0f;
+        else
+            rect.right = rect.left + 1.0f;
+        side->SetHomogeneousRect(rect);
+    }
+}
+
 static void FitMenu(const CKBehaviorContext &ctx)
 {
     ResizeMenu(ctx.CurrentRenderContext, 1.0f, GetMenuScale(ctx.CurrentRenderContext));
-    const char *overlays[] = {"Blackfade", "Menu_Zone_Black"};
-    for (const char *name : overlays)
-    {
-        CKObject *overlay = ctx.Context->GetObjectByNameAndClass((CKSTRING)name, CKCID_2DENTITY);
-        if (overlay)
-            static_cast<CK2dEntity *>(overlay)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
-    }
+    FitOverlay(ctx.Context, "Blackfade");
+    FitOverlay(ctx.Context, "Menu_Zone_Black");
 
     CKBehavior *scores = static_cast<CKBehavior *>(
         ctx.Context->GetObjectByNameAndClass("Menu_Highscore", CKCID_BEHAVIOR));
@@ -526,6 +552,8 @@ static int LoadWithHudFix(const CKBehaviorContext &ctx)
     const XString file(separator ? separator + 1 : path);
     const bool fit = ctx.CurrentRenderContext &&
         (ctx.CurrentRenderContext->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA);
+    if (fit && file.ICompare("Intro.nmo") == 0)
+        FitIntro(ctx.Context);
     if (fit && file.ICompare("Menu.nmo") == 0)
         FitMenu(ctx);
     if (fit && file.ICompare("Camera.nmo") == 0)
