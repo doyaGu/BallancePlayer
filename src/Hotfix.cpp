@@ -407,6 +407,7 @@ static int ReadLifeEndPosition(const CKBehaviorContext &ctx)
     return CKBR_OK;
 }
 
+template <bool FixLifeHud>
 static int LoadWithHudFix(const CKBehaviorContext &ctx)
 {
     CKBehavior *load = ctx.Behavior;
@@ -415,8 +416,23 @@ static int LoadWithHudFix(const CKBehaviorContext &ctx)
         return result;
 
     const char *path = static_cast<const char *>(load->GetInputParameterReadDataPtr(0));
+    if (!path)
+        return result;
     const char *separator = utils::FindLastPathSeparator(path);
-    if (!path || XString(separator ? separator + 1 : path).ICompare("Gameplay.nmo") != 0)
+    const XString file(separator ? separator + 1 : path);
+    // LaunchScene restores the base flags. Menu.nmo adds the Twilight Zone fade.
+    if (file.ICompare("Menu.nmo") == 0 && ctx.CurrentRenderContext &&
+        (ctx.CurrentRenderContext->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA))
+    {
+        const char *overlays[] = {"Blackfade", "Menu_Zone_Black"};
+        for (const char *name : overlays)
+        {
+            CKObject *overlay = ctx.Context->GetObjectByNameAndClass((CKSTRING)name, CKCID_2DENTITY);
+            if (overlay)
+                static_cast<CK2dEntity *>(overlay)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
+        }
+    }
+    if (!FixLifeHud || file.ICompare("Gameplay.nmo") != 0)
         return result;
 
     CKBehavior *energy = static_cast<CKBehavior *>(
@@ -448,14 +464,15 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
         return false;
     }
 
-    if (config.fixLifeHud)
+    CKRenderContext *render = level->GetRenderContext(0);
+    if (config.fixLifeHud || (render && (render->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA)))
     {
-        // Gameplay.nmo is loaded after the base composition, and again on reload.
+        // Menu.nmo and Gameplay.nmo are loaded after the base composition.
         CKBehavior *manager = scriptutils::GetBehavior(behaviors, "Loading_Manager");
         CKBehavior *graph = manager ? scriptutils::GetBehavior(manager, "Load_Object") : NULL;
         CKBehavior *load = graph ? scriptutils::GetBehavior(graph, "Object Load") : NULL;
         if (UsesPrototypeFunction(load))
-            load->SetFunction(LoadWithHudFix);
+            load->SetFunction(config.fixLifeHud ? LoadWithHudFix<true> : LoadWithHudFix<false>);
     }
 
     PatchReplacePathRoot(defaultLevel, resolvedFile);
