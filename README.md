@@ -116,6 +116,7 @@ The `Player.ini` file contains several settings that control the behavior of the
   - `16`: 16-bit color.
 - `Width`: Specifies screen width (based on your monitor resolution).
 - `Height`: Specifies screen height (based on your monitor resolution).
+- `Widescreen` defaults to `0` and keeps the previous display behavior. Set it to `1` with `ApplyHotfix` enabled to preserve the vertical field of view, adapt menus, anchor the HUD and use full-width transitions. This also makes wide and high-resolution modes available in Graphics. Choose a supported width and height separately.
 - `FullScreen`: Controls display mode.
   - `0`: Windowed mode.
   - `1`: Fullscreen mode.
@@ -183,6 +184,7 @@ Player[.exe] [OPTIONS]
 - `-w <width>`, `--width <width>`: Set the screen width.
 - `-h <height>`, `--height <height>`: Set the screen height.
 - `-f`, `--fullscreen`: Start the game in fullscreen mode.
+- Use `--widescreen` to enable the widescreen layout for this run.
 - `-C`, `--child-window-rendering`: Enable child window rendering.
 - `-c`, `--borderless`: Start the game in borderless mode.
 - `--clip-cursor`: Clip the cursor to the window.

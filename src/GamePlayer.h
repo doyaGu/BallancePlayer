@@ -135,6 +135,7 @@ private:
     CKMessageType m_MsgDoubleClick;
 
     CGameInfo *m_GameInfo;
+    float m_MenuScale = 0;
     bool m_AltEnterShortcutDown;
     bool m_AltF4ShortcutDown;
     CGameConfig m_Config;

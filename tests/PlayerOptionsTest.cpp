@@ -51,6 +51,25 @@ TEST(PlayerOptionsTest, DisablesLifeHudFixIndependently) {
     EXPECT_TRUE(config.applyHotfix);
 }
 
+TEST(PlayerOptionsTest, WidescreenDoesNotChangeLegacyResolutionOptions) {
+    CGameConfig config;
+    CmdlineParser unlock("--unlock-widescreen");
+    ASSERT_TRUE(playeroptions::ApplyConfigOptions(config, unlock));
+    EXPECT_TRUE(config.unlockWidescreen);
+    EXPECT_FALSE(config.widescreen);
+
+    CGameConfig saved;
+    CGameConfig runtime = saved;
+    CmdlineParser wide("--widescreen --width 1920 --height 1080");
+    ASSERT_TRUE(playeroptions::ApplyRuntimeOptions(runtime, wide));
+    EXPECT_TRUE(runtime.widescreen);
+    EXPECT_FALSE(saved.widescreen);
+    EXPECT_FALSE(runtime.unlockWidescreen);
+    EXPECT_FALSE(runtime.unlockHighResolution);
+    EXPECT_EQ(1920, runtime.width);
+    EXPECT_EQ(1080, runtime.height);
+}
+
 TEST(PlayerOptionsTest, AppliesConfigOptionsFromLongAndShortOptions) {
     CmdlineParser parser("--verbose --width=800 --height 600 --clip-cursor -C");
     CGameConfig config;

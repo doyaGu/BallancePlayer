@@ -1,5 +1,6 @@
 #include "CKAll.h"
 
+#include "Hotfix.h"
 #include "Logger.h"
 #include "ScriptUtils.h"
 #include "InterfaceManager.h"
@@ -432,46 +433,58 @@ static int ConvertHighscoreOffset(const CKBehaviorContext &ctx)
     return CKBR_OK;
 }
 
-static void FitMenu(const CKBehaviorContext &ctx)
+float GetMenuScale(CKRenderContext *render)
 {
-    CKRenderContext *render = ctx.CurrentRenderContext;
     const VxRect layout = render->Get2dRect();
     if (layout.GetWidth() <= 0)
-        return;
+        return 1;
 
     // Expand the menu up to a 16:9 composition. Keep the original row centers.
     const float width = XMin((float)render->GetWidth(), layout.GetHeight() * 16.0f / 9.0f);
-    const float scale = width / layout.GetWidth();
-    const XObjectPointerArray &entities = ctx.Context->GetObjectListByType(CKCID_2DENTITY, FALSE);
+    return XMax(1.0f, width / layout.GetWidth());
+}
+
+void ResizeMenu(CKRenderContext *render, float previousScale, float scale)
+{
+    if (previousScale == scale)
+        return;
+    const float ratio = scale / previousScale;
+    const XObjectPointerArray &entities = render->GetCKContext()->GetObjectListByType(CKCID_2DENTITY, FALSE);
     for (int i = 0; i < entities.Size(); ++i)
     {
         CK2dEntity *entity = static_cast<CK2dEntity *>(entities[i]);
         const XString name(entity->GetName());
         if (entity->GetParent())
             continue;
-        if (name == "Blackfade" || name == "Menu_Zone_Black")
-        {
-            entity->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
-            continue;
-        }
-
         VxRect rect;
         // The end-of-level script positions its highlight at the original row coordinates.
-        if (scale <= 1 || !name.StartsWith("M_") || name.StartsWith("M_Score_") ||
+        if (!name.StartsWith("M_") || name.StartsWith("M_Score_") ||
             entity->GetHomogeneousRect(rect) != CK_OK)
             continue;
-        const float center = .5f + (rect.GetHCenter() - .5f) * scale;
-        float sx = scale, sy = 1;
+        const float center = .5f + (rect.GetHCenter() - .5f) * ratio;
+        float sx = ratio, sy = 1;
         if (name.StartsWith("M_Main_But_") || name.StartsWith("M_Options_But_") ||
             name.StartsWith("M_Pause_But_") || name.EndsWith("_Back"))
-            sy = scale;
+            sy = ratio;
         else if (name.StartsWith("M_Start_But_"))
-            sy = XMin(scale, 1.1f);
+            sy = XMin(scale, 1.1f) / XMin(previousScale, 1.1f);
         else if (name.StartsWith("M_Highscore_Number") || name.StartsWith("M_Highscore_But_") ||
                  name.StartsWith("M_Credits_Logo"))
             sx = 1;
         rect.SetCenter(center, rect.GetVCenter(), rect.GetWidth() * sx * .5f, rect.GetHeight() * sy * .5f);
         entity->SetHomogeneousRect(rect);
+    }
+}
+
+static void FitMenu(const CKBehaviorContext &ctx)
+{
+    ResizeMenu(ctx.CurrentRenderContext, 1.0f, GetMenuScale(ctx.CurrentRenderContext));
+    const char *overlays[] = {"Blackfade", "Menu_Zone_Black"};
+    for (const char *name : overlays)
+    {
+        CKObject *overlay = ctx.Context->GetObjectByNameAndClass((CKSTRING)name, CKCID_2DENTITY);
+        if (overlay)
+            static_cast<CK2dEntity *>(overlay)->ModifyFlags(CK_2DENTITY_IGNORECAMERAFIT);
     }
 
     CKBehavior *scores = static_cast<CKBehavior *>(
@@ -550,6 +563,8 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
     }
 
     CKRenderContext *render = level->GetRenderContext(0);
+    if (render && config.widescreen)
+        render->ChangeCurrentRenderOptions(CK_RENDER_ADJUSTFOV | CK_RENDER_FIT2DTOCAMERA, CK_RENDER_USECAMERARATIO);
     const bool fit = render && (render->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA);
     if (fit)
     {
@@ -639,16 +654,17 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
     }
 
     // Unlock widescreen (Not 4:3)
-    if (config.unlockWidescreen)
+    const bool wideModes = config.unlockWidescreen || config.widescreen;
+    if (wideModes)
     {
         if (!UnlockWidescreen(sm, minWidth))
             CLogger::Get().Warn("Failed to unlock widescreen");
     }
 
     // Unlock high resolution
-    if (config.unlockHighResolution)
+    if (config.unlockHighResolution || config.widescreen)
     {
-        if (!UnlockHighResolution(sm, bbpFilter, minWidth, maxWidth, config.unlockWidescreen))
+        if (!UnlockHighResolution(sm, bbpFilter, minWidth, maxWidth, wideModes))
             CLogger::Get().Warn("Failed to unlock high resolution");
     }
 

@@ -1,4 +1,5 @@
 ﻿#include "GamePlayer.h"
+#include "Hotfix.h"
 #include "PlayerOptions.h"
 
 #include <ctype.h>
@@ -22,8 +23,6 @@
 
 #define ARRAY_NUM(Array) \
     (sizeof(Array) / sizeof(Array[0]))
-
-extern bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedFile);
 
 static CKSTRING ToCKString(const char *value)
 {
@@ -991,6 +990,7 @@ bool CGamePlayer::FinishLoad(const char *filename, const char *resolvedFile)
             mesh->Show(CKHIDE);
     }
 
+    m_MenuScale = 0;
     if (m_Config.applyHotfix && m_CKContext->GetManagerByGuid(TT_INTERFACE_MANAGER_GUID) != NULL)
     {
         if (!EditScript(level, m_Config, resolvedFile))
@@ -998,6 +998,8 @@ bool CGamePlayer::FinishLoad(const char *filename, const char *resolvedFile)
             CLogger::Get().Warn("Failed to apply hotfixes on script!");
         }
 
+        if (m_RenderContext->GetCurrentRenderOptions() & CK_RENDER_FIT2DTOCAMERA)
+            m_MenuScale = GetMenuScale(m_RenderContext);
         CLogger::Get().Debug("Hotfixes applied on script.");
     }
 
@@ -1649,6 +1651,12 @@ void CGamePlayer::OnSize()
         }
     }
 
+    if (m_MenuScale > 0 && m_RenderContext)
+    {
+        const float scale = GetMenuScale(m_RenderContext);
+        ResizeMenu(m_RenderContext, m_MenuScale, scale);
+        m_MenuScale = scale;
+    }
     ClipCursor();
 }
 

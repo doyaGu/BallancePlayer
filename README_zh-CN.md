@@ -111,6 +111,7 @@ ctest --preset player-runtime-win32-release
   - `16`：16 位色。
 - `Width`：指定屏幕宽度（根据显示器分辨率）。
 - `Height`：指定屏幕高度（根据显示器分辨率）。
+- `Widescreen` 默认为 `0`，沿用原有显示设置。开启 `ApplyHotfix` 并设为 `Widescreen = 1` 后，保留垂直视野，适配菜单、贴边 HUD 和全宽过场，同时在 Graphics 中开放宽屏和高分辨率选项。实际分辨率仍由宽高设置决定。
 - `FullScreen`：控制显示模式。
   - `0`：窗口模式。
   - `1`：全屏模式。
@@ -177,6 +178,7 @@ Player[.exe] [OPTIONS]
 - `-w <width>`, `--width <width>`：设置屏幕宽度。
 - `-h <height>`, `--height <height>`：设置屏幕高度。
 - `-f`, `--fullscreen`：启动时进入全屏模式。
+- `--widescreen` 仅为本次启动开启宽屏适配。
 - `-C`, `--child-window-rendering`：启用子窗口渲染。
 - `-c`, `--borderless`：启动时进入无边框模式。
 - `--clip-cursor`：限制鼠标光标在窗口内。

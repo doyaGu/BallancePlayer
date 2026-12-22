@@ -10,6 +10,7 @@ BitsPerPixel = @PLAYER_SCREEN_BPP@
 Width = @PLAYER_SCREEN_WIDTH@
 Height = @PLAYER_SCREEN_HEIGHT@
 FullScreen = 0
+Widescreen = 0
 
 [Window]
 X = 2147483647

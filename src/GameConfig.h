@@ -47,6 +47,7 @@ enum LogMode
   X_INT  ("Window",   "Y",                       posY,                    2147483647,         "--position-y",                          'y') \
   X_INT  ("Game",     "Language",                langId,                  1,                  "--lang",                                'l') \
   X_BOOL ("Graphics", "FullScreen",              fullscreen,              false,              "--fullscreen",                          'f',  true) \
+  X_BOOL ("Graphics", "Widescreen",              widescreen,              false,              "--widescreen",                          '\0', true) \
   X_BOOL ("Window",   "ChildWindowRendering",    childWindowRendering,    false,              "--child-window-rendering",              'C',  true) \
   X_BOOL ("Window",   "Borderless",              borderless,              false,              "--borderless",                          'c',  true) \
   X_BOOL ("Window",   "ClipCursor",              clipCursor,              false,              "--clip-cursor",                         '\0', true) \
