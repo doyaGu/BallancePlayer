@@ -1434,15 +1434,18 @@ int CGamePlayer::FindScreenMode(int width, int height, int bpp, int driver)
     const VxDisplayMode *displayModes = drDesc->DisplayModes;
     const int displayModeCount = drDesc->DisplayModeCount;
 #else
-    XArray<VxDisplayMode> &displayModes = drDesc->DisplayModes;
-    const int displayModeCount = displayModes.Size();
+    const VxDisplayMode *displayModes = drDesc->DisplayModes.Begin();
+    const int displayModeCount = drDesc->DisplayModes.Size();
 #endif
-
-#if CKVERSION == 0x13022002
     int screenMode = FindBestDisplayModeIndex(displayModes, displayModeCount, width, height, bpp);
-#else
-    int screenMode = FindBestDisplayModeIndex(displayModes.Begin(), displayModeCount, width, height, bpp);
-#endif
+    if (screenMode < 0 && m_Config.widescreen && !m_Config.fullscreen && m_SdlWindow)
+    {
+        // A window need not match a fullscreen mode. Keep its requested size
+        // and use the desktop mode for the Graphics menu's initial selection.
+        const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(m_SdlWindow));
+        if (desktop && width > 0 && height > 0 && width <= desktop->w && height <= desktop->h)
+            screenMode = FindBestDisplayModeIndex(displayModes, displayModeCount, desktop->w, desktop->h, bpp);
+    }
     if (screenMode < 0)
         CLogger::Get().Error("No matching screen mode found for %d x %d x %d", width, height, bpp);
 
@@ -1817,6 +1820,12 @@ int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
         CLogger::Get().Error("Failed to change screen mode.");
         return 0;
     }
+
+    // Synch to Screen re-applies the selected mode at startup. Re-selecting
+    // the same mode should not overwrite a custom widescreen window size.
+    if (m_Config.widescreen && !m_Config.fullscreen && screenMode == m_Config.screenMode &&
+        (width != m_Config.width || height != m_Config.height))
+        return 1;
 
     bool fullscreen = m_Config.fullscreen;
     if (fullscreen)
