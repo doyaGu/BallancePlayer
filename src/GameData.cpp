@@ -9,12 +9,24 @@
 #ifndef _WIN32
 #include <sys/stat.h>
 #include <errno.h>
+#include <stdlib.h>
+#include <string>
 #endif
 
 namespace gamedata
 {
-    const char *const kItems[] = {"3D Entities", "Sounds", "Text", "Textures", "base.cmo", "Database.tdb"};
-    const int kItemCount = sizeof(kItems) / sizeof(kItems[0]);
+    struct GameItem
+    {
+        const char *name;
+        bool directory;
+    };
+
+    static constexpr GameItem kItems[] = {
+        {"3D Entities", true}, {"Sounds", true}, {"Text", true}, {"Textures", true},
+        {"base.cmo", false}, {"Database.tdb", false}
+    };
+    static constexpr GameItem kOriginal = {"Database.tdb.original", false};
+    static constexpr int kItemCount = sizeof(kItems) / sizeof(kItems[0]);
 
 #ifdef _WIN32
     static const char sep = '\\';
@@ -132,43 +144,107 @@ namespace gamedata
     XBuffer<XText> FindMissingItems(const XText &sourceDir)
     {
         XBuffer<XText> missing;
-        for (int i = 0; i < kItemCount; ++i)
-            if (!SDL_GetPathInfo(Join(sourceDir, kItems[i]).CStr(), nullptr))
-                missing.PushBack(kItems[i]);
+        for (const auto &item : kItems)
+            if (!SDL_GetPathInfo(Join(sourceDir, item.name).CStr(), nullptr))
+                missing.PushBack(item.name);
         return missing;
     }
 
-    // Check physical identity before staging. Never recurse through linked entries.
+    // Resolve aliases before comparing either root with the other's resource trees.
 #ifdef _WIN32
-    static bool Identify(const XText &dir, BY_HANDLE_FILE_INFORMATION &info)
+    using PhysicalPath = std::wstring;
+    struct Directory
+    {
+        PhysicalPath path;
+        BY_HANDLE_FILE_INFORMATION info;
+    };
+
+    static bool Identify(const XText &dir, Directory &result)
     {
         HANDLE h = CreateFileW(utf8path::Wide(dir.CStr()).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
         if (h == INVALID_HANDLE_VALUE) return false;
-        const bool ok = GetFileInformationByHandle(h, &info) != 0;
+        const DWORD size = GetFinalPathNameByHandleW(h, nullptr, 0, VOLUME_NAME_NT);
+        result.path.resize(size);
+        const DWORD length = size ? GetFinalPathNameByHandleW(h, result.path.data(), size, VOLUME_NAME_NT) : 0;
+        const bool ok = length && length < size && GetFileInformationByHandle(h, &result.info) &&
+                        (result.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
         CloseHandle(h);
+        if (ok) result.path.resize(length);
         return ok;
+    }
+#else
+    using PhysicalPath = std::string;
+    struct Directory
+    {
+        PhysicalPath path;
+        struct stat info;
+    };
+
+    static bool Identify(const XText &dir, Directory &result)
+    {
+        if (stat(dir.CStr(), &result.info) || !S_ISDIR(result.info.st_mode)) return false;
+        char *resolved = realpath(dir.CStr(), nullptr);
+        if (!resolved) return false;
+        result.path = resolved;
+        free(resolved);
+        return true;
     }
 #endif
 
-    static bool Distinct(const XText &from, const XText &to)
+    static bool InsideResources(const PhysicalPath &path, PhysicalPath root)
     {
+        if (root.back() != sep) root += sep;
+        for (const auto &item : kItems)
+        {
+            if (!item.directory) continue;
 #ifdef _WIN32
-        BY_HANDLE_FILE_INFORMATION a, b;
-        return Identify(from, a) && Identify(to, b) &&
-               (a.dwVolumeSerialNumber != b.dwVolumeSerialNumber ||
-                a.nFileIndexHigh != b.nFileIndexHigh || a.nFileIndexLow != b.nFileIndexLow);
+            const auto tree = root + utf8path::Wide(item.name);
+            const int n = static_cast<int>(tree.size());
+            if (path.size() < tree.size() || CompareStringOrdinal(path.data(), n, tree.data(), n, TRUE) != CSTR_EQUAL)
+                continue;
 #else
-        struct stat a, b;
-        return !stat(from.CStr(), &a) && !stat(to.CStr(), &b) &&
-               (a.st_dev != b.st_dev || a.st_ino != b.st_ino);
+            const auto tree = root + item.name;
+            if (path.compare(0, tree.size(), tree) != 0) continue;
 #endif
+            if (path.size() == tree.size() || path[tree.size()] == sep) return true;
+        }
+        return false;
+    }
+
+    static bool Independent(const XText &from, const XText &to)
+    {
+        Directory a, b;
+        if (!Identify(from, a) || !Identify(to, b)) return false;
+#ifdef _WIN32
+        if (a.info.dwVolumeSerialNumber == b.info.dwVolumeSerialNumber &&
+            a.info.nFileIndexHigh == b.info.nFileIndexHigh && a.info.nFileIndexLow == b.info.nFileIndexLow)
+            return false;
+#else
+        if (a.info.st_dev == b.info.st_dev && a.info.st_ino == b.info.st_ino) return false;
+#endif
+        return !InsideResources(a.path, b.path) && !InsideResources(b.path, a.path);
+    }
+
+    static bool StageFile(const XText &from, const XText &to)
+    {
+        if (!SDL_CopyFile(from.CStr(), to.CStr())) return false;
+#ifdef _WIN32
+        // CopyFile can inherit read-only media attributes. Only touch our new copy.
+        const auto path = utf8path::Wide(to.CStr());
+        const DWORD attr = GetFileAttributesW(path.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES ||
+            ((attr & FILE_ATTRIBUTE_READONLY) && !SetFileAttributesW(path.c_str(), attr & ~FILE_ATTRIBUTE_READONLY)))
+            return SDL_SetError("Cannot prepare staged file: %s", to.CStr());
+#endif
+        return true;
     }
 
     enum class Operation { Copy, Check, Remove };
 
     // Only a missing top-level item is optional. Never follow links during cleanup.
-    static bool WalkTree(Operation op, const XText &from, const XText &to = {}, bool *exists = nullptr)
+    static bool WalkTree(Operation op, const XText &from, const XText &to = {},
+                         const GameItem *expected = nullptr, bool *exists = nullptr)
     {
 #ifdef _WIN32
         const auto path = utf8path::Wide(from.CStr());
@@ -183,17 +259,6 @@ namespace gamedata
         if (attr & FILE_ATTRIBUTE_REPARSE_POINT)
             return SDL_SetError("Linked entry: %s", from.CStr());
         const bool directory = (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        // Renaming a directory does not prove that its children can be retired.
-        if (op == Operation::Check)
-        {
-            if (!directory && (attr & FILE_ATTRIBUTE_READONLY))
-                return SDL_SetError("Read-only file: %s", from.CStr());
-            HANDLE h = CreateFileW(path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-            if (h == INVALID_HANDLE_VALUE)
-                return SDL_SetError("Cannot replace %s", from.CStr());
-            CloseHandle(h);
-        }
 #else
         struct stat info;
         if (lstat(from.CStr(), &info))
@@ -207,11 +272,26 @@ namespace gamedata
             return SDL_SetError("Unsupported entry: %s", from.CStr());
         const bool directory = S_ISDIR(info.st_mode);
 #endif
+        if (expected && expected->directory != directory)
+            return SDL_SetError("Expected %s: %s", expected->directory ? "directory" : "file", from.CStr());
+#ifdef _WIN32
+        // Renaming a directory does not prove that its children can be retired.
+        if (op == Operation::Check)
+        {
+            if (!directory && (attr & FILE_ATTRIBUTE_READONLY))
+                return SDL_SetError("Read-only file: %s", from.CStr());
+            HANDLE h = CreateFileW(path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h == INVALID_HANDLE_VALUE)
+                return SDL_SetError("Cannot replace %s", from.CStr());
+            CloseHandle(h);
+        }
+#endif
         if (exists) *exists = true;
         if (!directory)
         {
             if (op == Operation::Check) return true;
-            return op == Operation::Remove ? SDL_RemovePath(from.CStr()) : SDL_CopyFile(from.CStr(), to.CStr());
+            return op == Operation::Remove ? SDL_RemovePath(from.CStr()) : StageFile(from, to);
         }
         XBuffer<XText> children;
         if (!SDL_EnumerateDirectory(from.CStr(), [](void *data, const char *, const char *name) {
@@ -242,9 +322,9 @@ namespace gamedata
         const XText source = Trim(sourceDir), target = Trim(gameDir);
         const XText staging = Join(target, ".ballance-import");
         if (source.IsEmpty() || target.IsEmpty() || !SDL_CreateDirectory(target.CStr()) ||
-            !Distinct(source, target))
+            !Independent(source, target))
         {
-            error = "Choose distinct, accessible source and game directories.";
+            error = "Choose accessible source and game directories with non-overlapping resource trees.";
             return false;
         }
         // Never discard an existing import or data belonging to another process.
@@ -261,7 +341,7 @@ namespace gamedata
         const XText backup = Join(staging, "previous");
         struct Item
         {
-            XText name;
+            const GameItem *spec;
             bool backedUp = false;
             bool installed = false;
         };
@@ -273,42 +353,42 @@ namespace gamedata
             for (int i = count - 1; i >= 0; --i)
             {
                 const Item &entry = items[i];
-                const XText dest = Join(target, entry.name);
-                if (entry.installed && !MoveItem(dest, Join(staging, entry.name)))
+                const XText dest = Join(target, entry.spec->name);
+                if (entry.installed && !MoveItem(dest, Join(staging, entry.spec->name)))
                     restored = false;
-                else if (entry.backedUp && !MoveItem(Join(backup, entry.name), dest))
+                else if (entry.backedUp && !MoveItem(Join(backup, entry.spec->name), dest))
                     restored = false;
             }
             if (!restored || !WalkTree(Operation::Remove, staging))
                 error += XText(". Recovery files retained in ") + staging;
             return false;
         };
-        for (int i = 0; i < kItemCount; ++i)
+        for (const auto &item : kItems)
         {
             bool exists;
-            if (!WalkTree(Operation::Copy, Join(source, kItems[i]), Join(staging, kItems[i]), &exists))
-                return fail(kItems[i]);
-            if (exists) items[count++].name = kItems[i];
+            if (!WalkTree(Operation::Copy, Join(source, item.name), Join(staging, item.name), &item, &exists))
+                return fail(item.name);
+            if (exists) items[count++].spec = &item;
         }
         const XText db = Join(staging, "Database.tdb");
         if (SDL_GetPathInfo(db.CStr(), nullptr))
         {
-            if (!SDL_CopyFile(db.CStr(), (db + ".original").CStr())) return fail(db);
-            items[count++].name = "Database.tdb.original";
+            if (!StageFile(db, Join(staging, kOriginal.name))) return fail(db);
+            items[count++].spec = &kOriginal;
         }
         if (!SDL_CreateDirectory(backup.CStr())) return fail(backup);
         for (int i = 0; i < count; ++i)
         {
             Item &entry = items[i];
-            const XText dest = Join(target, entry.name);
+            const XText dest = Join(target, entry.spec->name);
             bool exists;
-            if (!WalkTree(Operation::Check, dest, {}, &exists)) return fail(entry.name);
+            if (!WalkTree(Operation::Check, dest, {}, entry.spec, &exists)) return fail(entry.spec->name);
             if (exists)
             {
-                if (!MoveItem(dest, Join(backup, entry.name))) return fail(entry.name);
+                if (!MoveItem(dest, Join(backup, entry.spec->name))) return fail(entry.spec->name);
                 entry.backedUp = true;
             }
-            if (!MoveItem(Join(staging, entry.name), dest)) return fail(entry.name);
+            if (!MoveItem(Join(staging, entry.spec->name), dest)) return fail(entry.spec->name);
             entry.installed = true;
         }
         if (!HasGameData(target))

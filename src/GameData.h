@@ -9,10 +9,6 @@
 // and the per-user folder that the macOS app and Linux AppImage read.
 namespace gamedata
 {
-    // The files and folders of the original game that the player needs.
-    extern const char *const kItems[];
-    extern const int kItemCount;
-
     // The per-user Ballance folder, with a trailing separator, created if
     // missing: ~/Library/Application Support/Ballance/ on macOS.
     XText GetUserDirectory();
@@ -35,7 +31,7 @@ namespace gamedata
     // True when gameDir holds base.cmo.
     bool HasGameData(const XText &gameDir);
 
-    // The items of kItems that sourceDir lacks.
+    // The original game items that sourceDir lacks.
     XBuffer<XText> FindMissingItems(const XText &sourceDir);
 
     // The path of a program named name in dir, with .exe on Windows.
@@ -46,7 +42,8 @@ namespace gamedata
 
     // Copies the items of sourceDir into gameDir, replacing those items and
     // leaving everything else in gameDir alone, and keeps Database.tdb.original
-    // next to the copied Database.tdb. Nothing changes if a copy fails.
+    // next to the copied Database.tdb. Reject overlapping resource trees and
+    // unexpected item types. Restore replaced items on failure.
     bool ImportGameData(const XText &sourceDir, const XText &gameDir, XText &error);
 }
 

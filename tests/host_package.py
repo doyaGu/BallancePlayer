@@ -1,6 +1,8 @@
 """Release-only test against the current CMake stage, never the user's dist directory."""
 import hashlib
 import re
+import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -8,10 +10,98 @@ import tempfile
 import zipfile
 
 
+def snapshot(root):
+    return {p.relative_to(root): p.read_bytes() if p.is_file() else None
+            for p in root.rglob("*")}
+
+
+def check_import_safety(package, case):
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        source = base / "original \u6e38\u620f\U0001f3ae"
+        target = base / "portable"
+        if case in ("nested", "junction"):
+            source = target / "Textures/original-copy"
+        elif case == "reverse":
+            target = source / "Sounds/portable"
+        elif case == "sibling":
+            source = target / "Textures-backup"
+        package.extractall(target)
+
+        def write(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        for root, data in ((source, b"new"), (target, b"old")):
+            for name in ("base.cmo", "Database.tdb", "Textures/t", "Sounds/s", "Text/m", "3D Entities/b"):
+                write(root / name, data)
+        write(source / "keep.txt", b"original")
+        argument = source
+        if case == "junction":
+            argument = base / "linked"
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                            "New-Item -ItemType Junction -Path linked "
+                            "-Target (Resolve-Path portable/Textures/original-copy).Path -ErrorAction Stop | Out-Null"],
+                           cwd=base, check=True, timeout=15)
+        if case.startswith(("source:", "target:")):
+            side, item = case.split(":")
+            path = (source if side == "source" else target) / item
+            if path.is_dir():
+                shutil.rmtree(path)
+                write(path, b"unexpected file")
+            else:
+                if path.exists():
+                    path.unlink()
+                write(path / "keep.txt", b"unexpected directory")
+        readonly = ("Sounds/s", "Database.tdb", "base.cmo")
+        if case in ("readonly", "retry"):
+            for name in readonly:
+                (source / name).chmod(stat.S_IREAD)
+        if case == "protected":
+            (target / "Textures/t").chmod(stat.S_IREAD)
+
+        def install(expected):
+            proc = subprocess.run([target / "Bin/Installer.exe", argument], cwd=base,
+                                  capture_output=True, timeout=20)
+            if proc.returncode != expected:
+                raise AssertionError((case, proc.returncode, proc.stderr))
+            if (target / ".ballance-import").exists():
+                raise AssertionError(f"{case}: staging not cleared")
+
+        before = snapshot(base)
+        if case == "retry":
+            with (target / "base.cmo").open("rb"):
+                install(1)
+            if snapshot(base) != before:
+                raise AssertionError("rollback changed installed data")
+        if case in ("readonly", "retry", "sibling"):
+            original = snapshot(source)
+            install(0)
+            install(0)
+            if snapshot(source) != original or (target / "Sounds/s").read_bytes() != b"new":
+                raise AssertionError(f"{case}: source changed or import failed")
+            if case != "sibling":
+                for name in readonly:
+                    if not (source / name).stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+                        raise AssertionError(f"{case}: source attribute changed")
+                    if (target / name).stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+                        raise AssertionError(f"{case}: inherited read-only attribute")
+        else:
+            install(1)
+            if snapshot(base) != before:
+                raise AssertionError(f"{case}: failed import modified data")
+            if case == "protected" and not (target / "Textures/t").stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+                raise AssertionError("changed protected destination attributes")
+
+
+IMPORT_CASES = ("nested", "junction", "reverse", "sibling", "readonly", "retry", "protected",
+                "source:Textures", "source:base.cmo", "source:Database.tdb", "target:Sounds",
+                "target:base.cmo", "target:Database.tdb", "target:Database.tdb.original")
+
+
 def check_installer(package):
-    def snapshot(root):
-        return {p.relative_to(root): p.read_bytes() if p.is_file() else None
-                for p in root.rglob("*")}
+    for case in IMPORT_CASES:
+        check_import_safety(package, case)
 
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "source"
