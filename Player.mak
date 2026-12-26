@@ -38,13 +38,13 @@ OUTDIR=Bin
 !IF "$(CFG)" == "Player - Win32 Release"
 CFGDIR=Release
 INTDIR=Release\Player
-CPP_PROJ=/nologo /W3 /GX /O2 $(LOCAL_INC) $(VIRTOOLS_INC) $(VC6_INC) /D "WIN32" /D "NDEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /FD /Fo"$(INTDIR)\\" /Fd"$(INTDIR)\\" /c
+CPP_PROJ=/nologo /W3 /GX /O2 /I "$(INTDIR)" $(LOCAL_INC) $(VIRTOOLS_INC) $(VC6_INC) /D "WIN32" /D "NDEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /D "BALLANCE_PLAYER_HOST_EXPORTS" /FD /Fo"$(INTDIR)\\" /Fd"$(INTDIR)\\" /c
 RSC_PROJ=$(VC6_INC) $(LOCAL_INC) $(VIRTOOLS_INC) /l 0x409 /fo"$(INTDIR)\Player.res" /d "NDEBUG"
 LINK32_FLAGS=CK2.lib VxMath.lib kernel32.lib user32.lib gdi32.lib shell32.lib delayimp.lib /nologo /subsystem:windows /machine:I386 /out:"$(OUTDIR)\Player.exe" /delayload:CK2.dll /delayload:VxMath.dll $(VC6_LIB) $(VIRTOOLS_LIB)
 !ELSE
 CFGDIR=Debug
 INTDIR=Debug\Player
-CPP_PROJ=/nologo /W3 /Gm /GX /ZI /Od $(LOCAL_INC) $(VIRTOOLS_INC) $(VC6_INC) /D "WIN32" /D "_DEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /FR"$(INTDIR)\\" /FD /GZ /Fo"$(INTDIR)\\" /Fd"$(INTDIR)\\" /c
+CPP_PROJ=/nologo /W3 /Gm /GX /ZI /Od /I "$(INTDIR)" $(LOCAL_INC) $(VIRTOOLS_INC) $(VC6_INC) /D "WIN32" /D "_DEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /D "BALLANCE_PLAYER_HOST_EXPORTS" /FR"$(INTDIR)\\" /FD /GZ /Fo"$(INTDIR)\\" /Fd"$(INTDIR)\\" /c
 RSC_PROJ=$(VC6_INC) $(LOCAL_INC) $(VIRTOOLS_INC) /l 0x409 /fo"$(INTDIR)\Player.res" /d "_DEBUG"
 LINK32_FLAGS=CK2.lib VxMath.lib kernel32.lib user32.lib gdi32.lib shell32.lib delayimp.lib /nologo /subsystem:windows /debug /machine:I386 /out:"$(OUTDIR)\Player.exe" /pdbtype:sept /delayload:CK2.dll /delayload:VxMath.dll $(VC6_LIB) /libpath:"$(VC6_ROOT)\Lib\Debug" $(VIRTOOLS_LIB)
 !ENDIF
@@ -52,6 +52,7 @@ LINK32_FLAGS=CK2.lib VxMath.lib kernel32.lib user32.lib gdi32.lib shell32.lib de
 ALL : "$(OUTDIR)\Player.exe"
 
 CLEAN :
+	-@if exist "$(INTDIR)\config.h" del /q "$(INTDIR)\config.h"
 	-@if exist "$(INTDIR)\*.obj" del /q "$(INTDIR)\*.obj"
 	-@if exist "$(INTDIR)\*.res" del /q "$(INTDIR)\*.res"
 	-@if exist "$(INTDIR)\*.sbr" del /q "$(INTDIR)\*.sbr"
@@ -74,6 +75,8 @@ OBJS= \
 	"$(INTDIR)\CmdlineParser.obj" \
 	"$(INTDIR)\GameConfig.obj" \
 	"$(INTDIR)\GamePlayer.obj" \
+	"$(INTDIR)\HostApi.obj" \
+	"$(INTDIR)\Installation.obj" \
 	"$(INTDIR)\Hotfix.obj" \
 	"$(INTDIR)\Logger.obj" \
 	"$(INTDIR)\Player.obj" \
@@ -90,22 +93,28 @@ $(LINK32_FLAGS) $(OBJS)
 "$(INTDIR)\CmdlineParser.obj" : ".\src\CmdlineParser.cpp" "$(INTDIR)"
 	$(CPP) $(CPP_PROJ) ".\src\CmdlineParser.cpp"
 
-"$(INTDIR)\GameConfig.obj" : ".\src\GameConfig.cpp" "$(INTDIR)"
+"$(INTDIR)\GameConfig.obj" : ".\src\GameConfig.cpp" "$(INTDIR)\config.h"
 	$(CPP) $(CPP_PROJ) ".\src\GameConfig.cpp"
 
-"$(INTDIR)\GamePlayer.obj" : ".\src\GamePlayer.cpp" "$(INTDIR)"
+"$(INTDIR)\GamePlayer.obj" : ".\src\GamePlayer.cpp" "$(INTDIR)\config.h"
 	$(CPP) $(CPP_PROJ) ".\src\GamePlayer.cpp"
 
-"$(INTDIR)\Hotfix.obj" : ".\src\Hotfix.cpp" "$(INTDIR)"
+"$(INTDIR)\HostApi.obj" : ".\src\HostApi.cpp" "$(INTDIR)\config.h" ".\src\HostApi.h" ".\src\Installation.h" "$(INTDIR)"
+	$(CPP) $(CPP_PROJ) ".\src\HostApi.cpp"
+
+"$(INTDIR)\Installation.obj" : ".\src\Installation.cpp" ".\src\Installation.h" "$(INTDIR)"
+	$(CPP) $(CPP_PROJ) ".\src\Installation.cpp"
+
+"$(INTDIR)\Hotfix.obj" : ".\src\Hotfix.cpp" "$(INTDIR)\config.h"
 	$(CPP) $(CPP_PROJ) ".\src\Hotfix.cpp"
 
 "$(INTDIR)\Logger.obj" : ".\src\Logger.cpp" "$(INTDIR)"
 	$(CPP) $(CPP_PROJ) ".\src\Logger.cpp"
 
-"$(INTDIR)\Player.obj" : ".\src\Player.cpp" "$(INTDIR)"
+"$(INTDIR)\Player.obj" : ".\src\Player.cpp" "$(INTDIR)\config.h"
 	$(CPP) $(CPP_PROJ) ".\src\Player.cpp"
 
-"$(INTDIR)\PlayerOptions.obj" : ".\src\PlayerOptions.cpp" "$(INTDIR)"
+"$(INTDIR)\PlayerOptions.obj" : ".\src\PlayerOptions.cpp" "$(INTDIR)\config.h"
 	$(CPP) $(CPP_PROJ) ".\src\PlayerOptions.cpp"
 
 "$(INTDIR)\Splash.obj" : ".\src\Splash.cpp" "$(INTDIR)"
@@ -113,6 +122,9 @@ $(LINK32_FLAGS) $(OBJS)
 
 "$(INTDIR)\Utils.obj" : ".\src\Utils.cpp" "$(INTDIR)"
 	$(CPP) $(CPP_PROJ) ".\src\Utils.cpp"
+
+"$(INTDIR)\config.h" : ".\src\config.h.in" ".\VERSION" "$(INTDIR)"
+	powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\generate-player-version-rc.ps1" -Template ".\src\config.h.in" -Output "$(INTDIR)\config.h" -VersionFile ".\VERSION"
 
 "$(INTDIR)\Player.res" : ".\src\Player.rc" ".\src\PlayerResources.rc" ".\src\PlayerVersion.rc.in" ".\src\PlayerVersion.vc6.rc" "$(INTDIR)"
 	$(RSC) $(RSC_PROJ) ".\src\Player.rc"

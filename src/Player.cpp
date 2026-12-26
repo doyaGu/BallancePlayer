@@ -6,6 +6,8 @@
 #include <TlHelp32.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
+#include <vector>
 
 #include "CmdlineParser.h"
 #include "GameConfig.h"
@@ -27,12 +29,22 @@ static void UseExecutableDirectoryAsWorkingDirectory();
 static bool EnsurePersistentConfigReady(HINSTANCE hInstance, CGameConfig &config);
 static bool GetProcessExecutablePath(DWORD processId, TCHAR *exePath, size_t exePathSize);
 static bool ForceExitOtherInstances(const TCHAR *exePath, const TCHAR *exeName);
+static bool LaunchRestartProcess(const std::string &cmdArgs);
 
 int APIENTRY _tWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmdLine, int nCmdShow)
 {
     UseExecutableDirectoryAsWorkingDirectory();
 
-    CmdlineParser parser(lpCmdLine);
+#ifdef UNICODE
+    int size = utils::WcharToChar(lpCmdLine, NULL, 0);
+    std::vector<char> args(size > 0 ? size : 1, 0);
+    if (size > 0)
+        utils::WcharToChar(lpCmdLine, &args[0], size);
+    const char *commandLine = &args[0];
+#else
+    const char *commandLine = lpCmdLine;
+#endif
+    CmdlineParser parser(commandLine);
 
     HANDLE hMutex = CreateNamedMutex();
     if (!hMutex)
@@ -64,54 +76,90 @@ int APIENTRY _tWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCm
         }
     }
 
-    LockGuard guard(hMutex);
+    bool restartRequested = false;
+    std::string restartArgs;
 
-    CGameConfig persistentConfig;
-
-    playeroptions::ApplyPathOptions(persistentConfig, parser);
-
-    if (!EnsurePersistentConfigReady(hInstance, persistentConfig))
-        return -1;
-
-    persistentConfig.LoadFromIni();
-    CGameConfig runtimeConfig = persistentConfig;
-    playeroptions::ApplyRuntimeOptions(runtimeConfig, parser);
-
-    bool overwrite = true;
-    if (runtimeConfig.logMode == eLogAppend)
-        overwrite = false;
-
-    CLogger::Get().Open(runtimeConfig.GetPath(eLogPath), overwrite);
-    if (runtimeConfig.verbose)
-        CLogger::Get().SetLevel(CLogger::LEVEL_DEBUG);
-
-    EnableDpiAwareness();
-
-    CSplash splash(hInstance);
-    splash.Show();
-
-    CGamePlayer player;
-    if (!player.Init(runtimeConfig, persistentConfig, hInstance))
     {
-        CLogger::Get().Error("Failed to initialize player!");
-        ::MessageBox(NULL, TEXT("Failed to initialize player!"), TEXT("Error"), MB_OK);
-        return -1;
-    }
+        LockGuard guard(hMutex);
 
-    CLogger::Get().Debug("Loading game composition: %s", runtimeConfig.GetPath(eCmoPath));
-    if (!player.Load(runtimeConfig.GetPath(eCmoPath)))
-    {
-        CLogger::Get().Error("Failed to load game composition!");
-        ::MessageBox(NULL, TEXT("Failed to load game composition!"), TEXT("Error"), MB_OK);
+        CGameConfig persistentConfig;
+
+        playeroptions::ApplyPathOptions(persistentConfig, parser);
+
+        if (!EnsurePersistentConfigReady(hInstance, persistentConfig))
+            return -1;
+
+        persistentConfig.LoadFromIni();
+        CGameConfig runtimeConfig = persistentConfig;
+        bool cliOverridden[CGameConfig::eFieldCount];
+        playeroptions::ApplyRuntimeOptions(runtimeConfig, parser, cliOverridden, CGameConfig::eFieldCount);
+
+        bool overwrite = true;
+        if (runtimeConfig.logMode == eLogAppend)
+            overwrite = false;
+
+        CLogger::Get().Open(runtimeConfig.GetPath(eLogPath), overwrite);
+        if (runtimeConfig.verbose)
+            CLogger::Get().SetLevel(CLogger::LEVEL_DEBUG);
+
+        EnableDpiAwareness();
+
+        CSplash splash(hInstance);
+        splash.Show();
+
+        CGamePlayer player;
+        player.SetLaunchMetadata(commandLine, cliOverridden, CGameConfig::eFieldCount);
+        if (!player.Init(runtimeConfig, persistentConfig, hInstance))
+        {
+            CLogger::Get().Error("Failed to initialize player!");
+            ::MessageBox(NULL, TEXT("Failed to initialize player!"), TEXT("Error"), MB_OK);
+            return -1;
+        }
+
+        CLogger::Get().Debug("Loading game composition: %s", runtimeConfig.GetPath(eCmoPath));
+        if (!player.Load(runtimeConfig.GetPath(eCmoPath)))
+        {
+            CLogger::Get().Error("Failed to load game composition!");
+            ::MessageBox(NULL, TEXT("Failed to load game composition!"), TEXT("Error"), MB_OK);
+            player.Shutdown();
+            return -1;
+        }
+
+        player.Play();
+        player.Run();
+        restartRequested = player.IsRestartRequested();
+        restartArgs = player.GetRestartCommandLine();
         player.Shutdown();
-        return -1;
     }
 
-    player.Play();
-    player.Run();
-    player.Shutdown();
+    if (restartRequested)
+        LaunchRestartProcess(restartArgs);
 
     return 0;
+}
+
+static bool LaunchRestartProcess(const std::string &cmdArgs)
+{
+    char exePath[MAX_PATH];
+    DWORD len = ::GetModuleFileNameA(NULL, exePath, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH)
+        return false;
+
+    std::string fullCmdLine = std::string("\"") + exePath + "\"";
+    if (!cmdArgs.empty())
+        fullCmdLine += " " + cmdArgs;
+
+    fullCmdLine += '\0'; // CreateProcessA needs a writable, terminated buffer.
+    STARTUPINFOA si = {0};
+    PROCESS_INFORMATION pi = {0};
+    si.cb = sizeof(si);
+
+    if (!::CreateProcessA(exePath, &fullCmdLine[0], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return false;
+
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return true;
 }
 
 static HANDLE CreateNamedMutex()

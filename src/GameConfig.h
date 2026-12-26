@@ -109,6 +109,9 @@ public:
 
     void LoadFromIni(const char *filename = "");
     bool SaveToIni(const char *filename = "");
+    // Host edits validate the merged candidate before writing it.
+    bool PrepareIniSave(const char *filename, std::string &path);
+    bool WritePreparedIni(const char *filename);
 
 private:
     std::string m_Paths[ePathCategoryCount];

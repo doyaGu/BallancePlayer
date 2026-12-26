@@ -151,5 +151,16 @@ SOURCE=.\src\Player.ico
 SOURCE=.\src\ConfigTool.rc
 # End Source File
 # End Group
+# Begin Source File
+
+SOURCE=.\VERSION
+# Begin Custom Build - Generate ConfigTool version from VERSION
+InputPath=.\VERSION
+
+".\src\ConfigToolVersion.vc6.rc" : "$(SOURCE)" ".\src\ConfigToolVersion.rc.in" "$(INTDIR)" "$(OUTDIR)"
+	powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\generate-player-version-rc.ps1" -Template ".\src\ConfigToolVersion.rc.in" -Output ".\src\ConfigToolVersion.vc6.rc" -VersionFile ".\VERSION"
+
+# End Custom Build
+# End Source File
 # End Target
 # End Project

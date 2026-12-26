@@ -6,6 +6,7 @@
 /Release/
 /Bin/
 /src/PlayerVersion.vc6.rc
+/src/ConfigToolVersion.vc6.rc
 CMakeLists.txt.user
 CMakeCache.txt
 CMakeFiles

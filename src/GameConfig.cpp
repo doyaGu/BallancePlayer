@@ -357,6 +357,11 @@ void CGameConfig::LoadFromIni(const char *filename)
 bool CGameConfig::SaveToIni(const char *filename)
 {
     std::string path;
+    return PrepareIniSave(filename, path) && WritePreparedIni(path.c_str());
+}
+
+bool CGameConfig::PrepareIniSave(const char *filename, std::string &path)
+{
     bool updateStoredPath = false;
     if (!ResolveConfigPath(filename, m_Paths[eConfigPath].c_str(), path, &updateStoredPath))
         return false;
@@ -375,7 +380,12 @@ bool CGameConfig::SaveToIni(const char *filename)
 
     if (shouldMerge)
         MergeExternalChanges(filename);
+    return true;
+}
 
+bool CGameConfig::WritePreparedIni(const char *filename)
+{
+    FILETIME fileTime;
     bool ok = true;
 
     // Auto-generated saving from master list

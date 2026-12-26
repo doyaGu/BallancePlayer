@@ -12,6 +12,7 @@
 #include "CKAll.h"
 
 #include "GameConfig.h"
+#include "HostApi.h"
 
 #if defined(_MSC_VER) && (_MSC_VER <= 1200)
 typedef BOOL PLAYER_DIALOG_RESULT;
@@ -47,7 +48,14 @@ public:
     CKRenderContext *GetRenderContext() const { return m_RenderContext; }
     CKRenderManager *GetRenderManager() const { return m_RenderManager; }
 
+    void SetLaunchMetadata(const char *originalCmdLine, const bool *cliOverridden, size_t flagCount);
+    bool IsRestartRequested() const { return m_RestartRequested; }
+    const std::string &GetRestartCommandLine() const { return m_RestartCmdLine; }
+    PlayerHostService &GetHostService() { return m_HostService; }
+
 private:
+    class HostRuntimeAdapter;
+    friend class HostRuntimeAdapter;
     enum PlayerState
     {
         eInitial = 0,
@@ -121,7 +129,7 @@ private:
     bool OnLoadCMO(const char *filename);
     void OnExitToSystem();
     void OnExitToTitle();
-    int OnChangeScreenMode(int driver, int screenMode);
+    int OnChangeScreenMode(int driver, int screenMode, bool persistChange = true);
     void OnGoFullscreen(bool persistChange = true);
     void OnStopFullscreen(bool persistChange = true);
     void OnSwitchFullscreen();
@@ -160,6 +168,16 @@ private:
     CGameInfo *m_GameInfo;
     CGameConfig m_Config;
     CGameConfig m_PersistentConfig;
+
+    bool m_ShuttingDown;
+    bool m_ModalDialogOpen;
+    bool m_SuppressMoveNotify;
+    bool m_RestartRequested;
+    std::string m_OriginalCmdLine;
+    std::string m_RestartCmdLine;
+    bool m_CliOverridden[CGameConfig::eFieldCount];
+    HostRuntimeAdapter *m_HostRuntime;
+    PlayerHostService m_HostService;
 };
 
 #endif /* PLAYER_GAMEPLAYER_H */

@@ -29,9 +29,11 @@ set_source_files_properties("${_config_tool_resource_file}" PROPERTIES
 )
 
 set(PLAYER_HEADERS
+        "${PLAYER_INCLUDE_DIR}/BallancePlayer/HostApi.h"
         StaticPlugins.h
         GamePlayer.h
         GameConfig.h
+        HostApi.h
         PlayerOptions.h
         Splash.h
         ScriptUtils.h
@@ -45,6 +47,8 @@ set(PLAYER_SOURCES
         Player.cpp
         GamePlayer.cpp
         GameConfig.cpp
+        HostApi.cpp
+        Installation.cpp
         PlayerOptions.cpp
         Hotfix.cpp
         Splash.cpp
@@ -134,9 +138,12 @@ if (BALLANCE_BUILD_STATIC)
     target_link_libraries(${PLAYER_NAME} PRIVATE ${_ballance_static_module_targets})
 endif ()
 
+target_compile_definitions(${PLAYER_NAME} PRIVATE BALLANCE_PLAYER_HOST_EXPORTS)
+
 target_include_directories(${PLAYER_NAME} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PLAYER_INCLUDE_DIR}"
         "${_player_generated_dir}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 add_executable(ConfigTool
@@ -164,8 +171,8 @@ target_compile_definitions(ConfigTool PRIVATE
 target_link_libraries(ConfigTool PRIVATE ${_player_vxmath_dep} comctl32)
 
 target_include_directories(ConfigTool PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
         "${_player_generated_dir}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 install(TARGETS ${PLAYER_NAME} ConfigTool
