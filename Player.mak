@@ -131,3 +131,15 @@ $(LINK32_FLAGS) $(OBJS)
 
 ".\src\PlayerVersion.vc6.rc" : ".\src\PlayerVersion.rc.in" ".\VERSION"
 	powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\generate-player-version-rc.ps1" -Template ".\src\PlayerVersion.rc.in" -Output ".\src\PlayerVersion.vc6.rc" -VersionFile ".\VERSION"
+
+# The probe uses the same VC6 objects as Player, including the installation reader.
+tests : "$(OUTDIR)\Player.exe"
+	$(CPP) $(CPP_PROJ) ".\tests\Vc6HostTest.cpp" ".\tests\Vc6PlayerOptionsTests.cpp"
+	$(CPP) $(CPP_PROJ) /Gz /Zp1 /WX ".\tests\HostApiCAbiCompile.c"
+	$(LINK32) @<<
+/nologo /subsystem:console /machine:I386 /out:"$(INTDIR)\Vc6HostTest.exe" $(VC6_LIB) $(VIRTOOLS_LIB) CK2.lib VxMath.lib kernel32.lib user32.lib gdi32.lib shell32.lib "$(INTDIR)\Vc6HostTest.obj" "$(INTDIR)\HostApi.obj" "$(INTDIR)\Installation.obj" "$(INTDIR)\GameConfig.obj" "$(INTDIR)\Utils.obj" "$(INTDIR)\CmdlineParser.obj" "$(INTDIR)\PlayerOptions.obj" "$(INTDIR)\Logger.obj"
+<<
+	$(LINK32) @<<
+/nologo /subsystem:console /machine:I386 /out:"$(INTDIR)\Vc6PlayerOptionsTests.exe" $(VC6_LIB) kernel32.lib user32.lib gdi32.lib shell32.lib "$(INTDIR)\Vc6PlayerOptionsTests.obj" "$(INTDIR)\GameConfig.obj" "$(INTDIR)\Utils.obj" "$(INTDIR)\CmdlineParser.obj" "$(INTDIR)\PlayerOptions.obj"
+<<
+	"$(INTDIR)\Vc6PlayerOptionsTests.exe"

@@ -64,3 +64,26 @@ add_player_test(CmdlineParserTest
         SOURCES CmdlineParserTest.cpp
         ${PLAYER_SOURCE_DIR}/CmdlineParser.cpp
 )
+
+add_library(HostApiCAbiCompile OBJECT HostApiCAbiCompile.c)
+target_include_directories(HostApiCAbiCompile PRIVATE "${PLAYER_INCLUDE_DIR}")
+set_target_properties(HostApiCAbiCompile PROPERTIES FOLDER "Tests")
+if (MSVC)
+    target_compile_options(HostApiCAbiCompile PRIVATE /Gz /Zp1 /WX)
+endif ()
+
+add_player_test(HostApiTest
+        SOURCES HostApiTest.cpp
+        ${PLAYER_SOURCE_DIR}/HostApi.cpp
+        ${PLAYER_SOURCE_DIR}/Installation.cpp
+        ${PLAYER_SOURCE_DIR}/PlayerOptions.cpp
+        ${PLAYER_SOURCE_DIR}/CmdlineParser.cpp
+        ${PLAYER_SOURCE_DIR}/GameConfig.cpp
+        ${PLAYER_SOURCE_DIR}/Utils.cpp
+        DEPENDENCIES CK2 VxMath
+)
+
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+add_test(NAME HostProcessTest
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host_process.py" $<TARGET_FILE:HostApiTest>)
+set_tests_properties(HostProcessTest PROPERTIES TIMEOUT 120)
