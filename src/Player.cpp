@@ -52,7 +52,8 @@ int main(int argc, char **argv)
 
     persistentConfig.LoadFromIni();
     CGameConfig runtimeConfig = persistentConfig;
-    if (!playeroptions::ApplyRuntimeOptions(runtimeConfig, parser))
+    bool cli[CGameConfig::eFieldCount] = {};
+    if (!playeroptions::ApplyRuntimeOptions(runtimeConfig, parser, cli))
     {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "Invalid rasterizer selection: use --rasterizer auto|sdlgpu|opengl|webgpu|null or --video-driver N; "
@@ -106,7 +107,7 @@ int main(int argc, char **argv)
 
     VxInitializeMathEnvironment();
     CGamePlayer player;
-    if (!player.Init(runtimeConfig, persistentConfig))
+    if (!player.Init(runtimeConfig, persistentConfig, cli))
     {
         CLogger::Get().Error("Failed to initialize player!");
         ShowErrorMessage(player.GetStartupError());

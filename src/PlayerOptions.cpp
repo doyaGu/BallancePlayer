@@ -153,7 +153,7 @@ namespace playeroptions
                OptionNameEquals(name, "webgpu") || OptionNameEquals(name, "opengl") || OptionNameEquals(name, "null");
     }
 
-    bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser)
+    bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser, bool *overridden)
     {
         bool numeric = false;
         if (!CheckRasterizerSelectors(parser, numeric))
@@ -165,17 +165,17 @@ namespace playeroptions
 
 #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
             if (ApplyBoolOption(config, parser, cliLong, cliShort, &CGameConfig::member, cliValue)) \
-                matched = true; \
+                { if (overridden) overridden[CGameConfig::eField_##member] = true; matched = true; } \
             if (matched) \
                 continue;
 #define X_INT(sec,key,member,def,cliLong,cliShort) \
             if (ApplyIntOption(config, parser, cliLong, cliShort, &CGameConfig::member)) \
-                matched = true; \
+                { if (overridden) overridden[CGameConfig::eField_##member] = true; matched = true; } \
             if (matched) \
                 continue;
 #define X_STRING(sec,key,member,def,cliLong,cliShort) \
             if (ApplyStringOption(config, parser, cliLong, cliShort, &CGameConfig::member)) \
-                matched = true; \
+                { if (overridden) overridden[CGameConfig::eField_driver] = true; matched = true; } \
             if (matched) \
                 continue;
             GAMECONFIG_FIELDS
@@ -194,10 +194,10 @@ namespace playeroptions
         return config.rasterizer.IsEmpty() || IsRasterizerName(config.rasterizer.CStr());
     }
 
-    bool ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser)
+    bool ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser, bool *overridden)
     {
         ApplyPathOptions(config, parser);
-        return ApplyConfigOptions(config, parser);
+        return ApplyConfigOptions(config, parser, overridden);
     }
 
     int GetConfigOptionCount()

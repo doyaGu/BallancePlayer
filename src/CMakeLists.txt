@@ -25,6 +25,11 @@ foreach (_backend IN ITEMS SdlGpu GL WebGPU)
         endif ()
     endif ()
 endforeach ()
+# Standalone Windows components use the providers shipped by Ballanced.
+# A superproject or static build supplies its own target catalogue.
+if (WIN32 AND PLAYER_IS_TOP_LEVEL AND NOT BALLANCE_BUILD_STATIC AND NOT _player_rasterizers)
+    set(_player_rasterizers sdlgpu opengl)
+endif ()
 list(LENGTH _player_rasterizers _count)
 if (_count GREATER 1)
     set(_player_default_rasterizer auto)
@@ -40,7 +45,7 @@ set(_player_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/config.h.in"
-        "${_player_generated_dir}/config.h"
+        "${_player_generated_dir}/PlayerBuildConfig.h"
         @ONLY
 )
 
@@ -75,6 +80,8 @@ set(PLAYER_HEADERS
 set(PLAYER_SOURCES
         Player.cpp
         GamePlayer.cpp
+        HostApi.cpp
+        Installation.cpp
         GameConfig.cpp
         GameData.cpp
         UserLayout.cpp
@@ -184,7 +191,9 @@ if (BALLANCE_BUILD_STATIC)
 endif ()
 target_link_libraries(${PLAYER_NAME} PRIVATE ${_player_ck2_dep} ${_player_vxmath_dep})
 target_link_libraries(${PLAYER_NAME} PRIVATE SDL3::SDL3)
-target_compile_definitions(${PLAYER_NAME} PRIVATE SDL_MAIN_HANDLED)
+target_compile_definitions(${PLAYER_NAME} PRIVATE SDL_MAIN_HANDLED BALLANCE_PLAYER_HOST_EXPORTS)
+target_include_directories(${PLAYER_NAME} PRIVATE "${PLAYER_INCLUDE_DIR}")
+set_target_properties(${PLAYER_NAME} PROPERTIES ENABLE_EXPORTS ON)
 
 if (BALLANCE_BUILD_STATIC)
     target_compile_definitions(${PLAYER_NAME} PRIVATE BALLANCE_STATIC_MODULES)

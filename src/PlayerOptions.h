@@ -8,8 +8,8 @@ class CmdlineParser;
 namespace playeroptions
 {
     void ApplyPathOptions(CGameConfig &config, CmdlineParser &parser);
-    bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser);
-    bool ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser);
+    bool ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser, bool *overridden = nullptr);
+    bool ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser, bool *overridden = nullptr);
 
     bool IsRasterizerName(const char *name);
     int GetConfigOptionCount();

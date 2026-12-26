@@ -1,7 +1,7 @@
 #ifndef PLAYER_GAMECONFIG_H
 #define PLAYER_GAMECONFIG_H
 
-#include <config.h>
+#include <PlayerBuildConfig.h>
 
 #include "XString.h"
 
@@ -77,6 +77,19 @@ enum LogMode
 class CGameConfig
 {
 public:
+    // ABI 1.0 exposes only bool and integer settings. Rasterizer stays in the INI/CLI.
+    enum FieldIndex
+    {
+        #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) eField_##member,
+        #define X_INT(sec,key,member,def,cliLong,cliShort)  eField_##member,
+        #define X_STRING(...)
+            GAMECONFIG_FIELDS
+        #undef X_STRING
+        #undef X_BOOL
+        #undef X_INT
+        eFieldCount
+    };
+
     // Auto-generated data members from the master list
     #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) bool member;
     #define X_INT(sec,key,member,def,cliLong,cliShort)  int  member;

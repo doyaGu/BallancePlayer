@@ -1,4 +1,6 @@
 ﻿#include "GamePlayer.h"
+#include "WindowSize.h"
+#include "HostApi.h"
 #include "Hotfix.h"
 #include "PlayerOptions.h"
 
@@ -66,57 +68,6 @@ static bool IsDefaultRenderEngineDll(const char *dllPath)
         name += 3;
 
     return AsciiICompare(name, "CK2_3D") == 0;
-}
-
-static int FindHighestRefreshMatch(const VxDisplayMode *modes, int modeCount,
-                                   int width, int height, int bpp,
-                                   bool exactBpp)
-{
-    if (!modes)
-        return -1;
-
-    int bestIndex = -1;
-    int bestRefresh = -1;
-    for (int i = 0; i < modeCount; ++i)
-    {
-        const VxDisplayMode &mode = modes[i];
-        if (mode.Width != width || mode.Height != height)
-            continue;
-
-        if (exactBpp)
-        {
-            if (mode.Bpp != bpp)
-                continue;
-        }
-        else if (mode.Bpp <= 8)
-        {
-            continue;
-        }
-
-        if (mode.RefreshRate > bestRefresh)
-        {
-            bestRefresh = mode.RefreshRate;
-            bestIndex = i;
-        }
-    }
-    return bestIndex;
-}
-
-static int FindBestDisplayModeIndex(const VxDisplayMode *modes, int modeCount,
-                                    int width, int height, int bpp)
-{
-    int index = FindHighestRefreshMatch(modes, modeCount, width, height, bpp, true);
-    if (index >= 0)
-        return index;
-
-    if (bpp != 32)
-    {
-        index = FindHighestRefreshMatch(modes, modeCount, width, height, 32, true);
-        if (index >= 0)
-            return index;
-    }
-
-    return FindHighestRefreshMatch(modes, modeCount, width, height, bpp, false);
 }
 
 static bool ResolveRuntimePath(const CGameConfig &config, PathCategory category, XString &resolvedPath, bool trailing = false)
@@ -254,6 +205,150 @@ static bool GetWindowPixelSize(SDL_Window *sdlWindow, WIN_HANDLE mainWindow,
     return outWidth > 0 && outHeight > 0;
 }
 
+class CGamePlayer::HostRuntimeAdapter : public IPlayerHostRuntime
+{
+public:
+    explicit HostRuntimeAdapter(CGamePlayer *owner) : m_Owner(owner) {}
+
+    virtual CGameConfig &GetRuntimeConfig() { return m_Owner->m_Config; }
+    virtual const CGameConfig &GetRuntimeConfig() const { return m_Owner->m_Config; }
+    virtual CGameConfig &GetPersistentConfig() { return m_Owner->m_PersistentConfig; }
+    virtual const CGameConfig &GetPersistentConfig() const { return m_Owner->m_PersistentConfig; }
+
+    void *GetMainWindowHandle() const override { return m_Owner->m_MainWindow; }
+    void *GetRenderWindowHandle() const override { return m_Owner->m_RenderWindow ? m_Owner->m_RenderWindow : m_Owner->m_MainWindow; }
+    bool IsRenderFullscreen() const override { return m_Owner->IsRenderFullscreen(); }
+    bool IsWindowFocused() const override { return SDL_GetWindowFlags(m_Owner->m_SdlWindow) & SDL_WINDOW_INPUT_FOCUS; }
+    bool IsModalDialogOpen() const override { return false; }
+    bool IsRestartSupported() const override { return false; }
+    bool IsRestartScheduled() const override { return false; }
+    std::string GetExecutablePath() const override { return PlayerHost::Active().paths[BP_PATH_EXECUTABLE]; }
+
+    virtual int GetDriverCount() const
+    {
+        if (!m_Owner->m_RenderManager)
+            return 0;
+        return m_Owner->m_RenderManager->GetRenderDriverCount();
+    }
+
+    virtual bool GetDriverInfo(int driverIndex, std::string &outName, std::string &outDesc,
+                               int &outRawModeCount, unsigned int &outFlags) const
+    {
+        if (!m_Owner->m_RenderManager)
+            return false;
+        VxDriverDesc *drDesc = m_Owner->m_RenderManager->GetRenderDriverDescription(driverIndex);
+        if (!drDesc)
+            return false;
+#if CKVERSION == 0x13022002
+        outName = drDesc->DriverName;
+        outDesc = drDesc->DriverDesc;
+        outRawModeCount = drDesc->DisplayModeCount;
+#else
+        outName = drDesc->DriverName.CStr();
+        outDesc = drDesc->DriverDesc.CStr();
+        outRawModeCount = drDesc->DisplayModes.Size();
+#endif
+        outFlags = drDesc->IsHardware ? 1u : 0u;
+        return true;
+    }
+
+    virtual bool GetRawDisplayModes(int driverIndex, std::vector<PlayerDisplayModeEntry> &outModes) const
+    {
+        outModes.clear();
+        if (!m_Owner->m_RenderManager)
+            return false;
+        VxDriverDesc *drDesc = m_Owner->m_RenderManager->GetRenderDriverDescription(driverIndex);
+        if (!drDesc)
+            return false;
+#if CKVERSION == 0x13022002
+        VxDisplayMode *dm = drDesc->DisplayModes;
+        const int dmCount = drDesc->DisplayModeCount;
+        if (!dm || dmCount <= 0)
+            return true;
+#else
+        const auto &dm = drDesc->DisplayModes;
+        const int dmCount = dm.Size();
+#endif
+        outModes.reserve(static_cast<size_t>(dmCount));
+        for (int i = 0; i < dmCount; ++i)
+        {
+            PlayerDisplayModeEntry entry;
+            entry.nativeModeIndex = i;
+            entry.width = dm[i].Width;
+            entry.height = dm[i].Height;
+            entry.bpp = dm[i].Bpp;
+            entry.refreshRate = dm[i].RefreshRate;
+            outModes.push_back(entry);
+        }
+        return true;
+    }
+
+    bool GetDesktopSize(int &width, int &height) const override
+    {
+        if (!m_Owner->m_SdlWindow) return false;
+        const auto *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(m_Owner->m_SdlWindow));
+        if (!desktop) return false;
+        width = desktop->w;
+        height = desktop->h;
+        return true;
+    }
+
+    bool GetFullscreenSize(int &width, int &height) const override
+    {
+        return ReadBorderlessSize(m_Owner->m_SdlWindow, width, height);
+    }
+
+    void ApplyVerbose(bool enabled) override
+    {
+        CLogger::Get().SetLevel(enabled ? CLogger::LEVEL_DEBUG : CLogger::LEVEL_INFO);
+    }
+    void ApplyClipCursor(bool enabled) override
+    {
+        if (enabled) m_Owner->ClipCursor();
+        else m_Owner->ReleaseCursorClip();
+    }
+    void ApplyWindowedStyle() override { m_Owner->SetWindowedWindowStyle(); }
+    bool ApplyWindowPosition(int x, int y, bool center, int &actualX, int &actualY) override
+    {
+        auto window = m_Owner->m_SdlWindow;
+        if (center) x = y = SDL_WINDOWPOS_CENTERED;
+        return SDL_SetWindowPosition(window, x, y) && SDL_SyncWindow(window) &&
+               SDL_GetWindowPosition(window, &actualX, &actualY);
+    }
+    bool ApplyDisplayTransition(int driver, const PlayerDisplayModeEntry *mode, bool changeFullscreen,
+                                bool fullscreen, std::string &error) override
+    {
+        if (changeFullscreen && !fullscreen && IsRenderFullscreen())
+        {
+            m_Owner->OnStopFullscreen();
+            if (IsRenderFullscreen())
+            {
+                error = "Cannot leave fullscreen before window resize";
+                return false;
+            }
+        }
+        if (mode && !m_Owner->OnChangeScreenMode(driver, mode->nativeModeIndex, mode))
+        {
+            error = "Cannot switch SDL display mode";
+            return false;
+        }
+        if (changeFullscreen && fullscreen != IsRenderFullscreen())
+        {
+            if (fullscreen) m_Owner->OnGoFullscreen();
+            else m_Owner->OnStopFullscreen();
+            if (fullscreen != IsRenderFullscreen())
+            {
+                error = "Cannot switch SDL fullscreen state";
+                return false;
+            }
+        }
+        return true;
+    }
+    bool ScheduleRestart(bp_uint32_t) override { return false; }
+private:
+    CGamePlayer *m_Owner;
+};
+
 CGamePlayer::CGamePlayer()
     : m_State(eInitial),
       m_MainWindow(NULL),
@@ -282,7 +377,7 @@ bool CGamePlayer::Init(const CGameConfig &config)
     return Init(config, config);
 }
 
-bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &persistentConfig)
+bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &persistentConfig, const bool *cli)
 {
     if (m_State != eInitial)
         return true;
@@ -295,6 +390,8 @@ bool CGamePlayer::Init(const CGameConfig &runtimeConfig, const CGameConfig &pers
     }
 
     m_PersistentConfig = persistentConfig;
+    for (int i = 0; i < CGameConfig::eFieldCount; ++i)
+        m_CliOverrides[i] = cli && cli[i];
     const bool automatic = runtimeConfig.rasterizer.Compare("auto") == 0;
     const char *choices[] = {PLAYER_RENDERER_CHOICES};
     int count = automatic ? int(sizeof(choices) / sizeof(*choices)) : 1;
@@ -377,7 +474,7 @@ CGamePlayer::Startup CGamePlayer::StartGraphics(bool glWindow)
     CLogger::Get().Debug("Render Context created.");
 
     if (m_Config.fullscreen)
-        OnGoFullscreen(false);
+        OnGoFullscreen();
 
     if (m_SdlWindow)
     {
@@ -385,6 +482,7 @@ CGamePlayer::Startup CGamePlayer::StartGraphics(bool glWindow)
         SDL_RaiseWindow(m_SdlWindow);
     }
 
+    m_HostService.CaptureStartupConfig(m_Config);
     m_State = eReady;
     return Startup::Ready;
 }
@@ -432,7 +530,7 @@ bool CGamePlayer::Load(const char *filename)
     if (!SetCompositionEnvironment(resolvedFile.CStr()))
         CLogger::Get().Warn("Failed to set composition environment path.");
 
-    m_CKContext->Reset();
+    PlayerLifecycle::ResetForStartup(m_CKContext);
     m_CKContext->ClearAll();
 
     // Load the file and fills the array with loaded objects
@@ -500,6 +598,7 @@ void CGamePlayer::Run()
         WaitForBrowserFrame();
 #endif
     }
+    PlayerLifecycle::Exit();
 }
 
 bool CGamePlayer::Update()
@@ -570,6 +669,12 @@ bool CGamePlayer::Update()
     m_AltEnterShortcutDown = shortcutState.altEnterDown;
     m_AltF4ShortcutDown = shortcutState.altF4Down;
 
+    m_HostService.DrainPendingActions();
+    if (!PlayerLifecycle::Ready(m_TimeManager)) {
+        m_TimeManager->ResetChronos(TRUE, TRUE);
+        SDL_Delay(1);
+        return true;
+    }
     float beforeRender = 0.0f;
     float beforeProcess = 0.0f;
     m_TimeManager->GetTimeToWaitForLimits(beforeRender, beforeProcess);
@@ -635,7 +740,7 @@ void CGamePlayer::Pause()
 void CGamePlayer::Reset()
 {
     m_State = ePlaying;
-    m_CKContext->Reset();
+    PlayerLifecycle::ResetForStartup(m_CKContext);
     m_CKContext->Play();
     CLogger::Get().Debug("Game is reset.");
 }
@@ -737,8 +842,48 @@ void CGamePlayer::ShutdownWindow()
 
 bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
 {
+    if (!PlayerLifecycle::CanStart())
+    {
+        CLogger::Get().Error("Previous engine cleanup incomplete. Restart Player.");
+        return false;
+    }
+    try
+    {
+        std::array<std::string, BP_PATH_EXECUTABLE + 1> resolved;
+        XString exe;
+        if (!GetExecutableDirectory(exe))
+            return false;
+        resolved[BP_PATH_EXECUTABLE] = PlayerHost::ExecutablePath();
+        for (int i = 0; i <= eDataPath; ++i)
+        {
+            XString path;
+            if (ResolveRuntimePath(m_Config, static_cast<PathCategory>(i), path))
+                resolved[i] = path.CStr();
+        }
+        std::vector<std::string> paths{exe.CStr()};
+        for (auto kind : {BP_PATH_RENDER_ENGINES, BP_PATH_MANAGERS, BP_PATH_BUILDING_BLOCKS, BP_PATH_PLUGINS})
+        {
+            if (resolved[kind].empty()) return false;
+            paths.push_back(resolved[kind]);
+        }
+        const auto &root = resolved[BP_PATH_ROOT];
+        if (userlayout::UsesUserData(m_Config.GetRuntimeBasePath()))
+            for (auto folder : {"Managers", "BuildingBlocks", "Plugins", "RenderEngines"})
+                paths.push_back(root + "/" + folder);
+        PlayerHost::Session &session = PlayerHost::Active();
+        session.installation.Acquire(root.c_str(), paths, true);
+        if (!session.installation)
+            throw std::runtime_error("installation in use by updater");
+        session.paths.swap(resolved);
+    }
+    catch (const std::exception &e)
+    {
+        CLogger::Get().Error("Installation interlock: %s", e.what());
+        return false;
+    }
     if (CKStartUp() != CK_OK)
     {
+        PlayerHost::Active().Clear();
         CLogger::Get().Error("CK Engine can not start up!");
         return false;
     }
@@ -750,6 +895,7 @@ bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
     {
         CLogger::Get().Error("Failed to initialize plugins.");
         CKShutdown();
+        PlayerHost::Active().Clear();
         return false;
     }
 
@@ -758,10 +904,14 @@ bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
     {
         CLogger::Get().Error("Failed to initialize render engine.");
         CKShutdown();
+        PlayerHost::Active().Clear();
         return false;
     }
 
     CLogger::Get().Debug("Render Engine initialized.");
+    m_HostRuntime = std::make_unique<HostRuntimeAdapter>(this);
+    m_HostService.Attach(m_HostRuntime.get(), m_CliOverrides, CGameConfig::eFieldCount);
+    m_HostService.RegisterActive();
 #if CKVERSION == 0x13022002
     CKERROR res = CKCreateContext(&m_CKContext, mainWindow, renderEngine, 0);
 #else
@@ -770,8 +920,16 @@ bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
     if (res != CK_OK)
     {
         CLogger::Get().Error("Failed to initialize CK Engine.");
-        if (m_CKContext) ShutdownEngine();
-        else CKShutdown();
+        if (m_CKContext)
+            ShutdownEngine();
+        else
+        {
+            m_HostService.BeginShutdown();
+            CKShutdown();
+            m_HostService.UnregisterActive();
+            PlayerLifecycle::ReleaseInstallation(PlayerHost::Active().installation);
+            PlayerHost::Active().Clear();
+        }
         return false;
     }
 
@@ -799,6 +957,7 @@ bool CGamePlayer::InitEngine(WIN_HANDLE mainWindow)
 
 void CGamePlayer::ShutdownEngine()
 {
+    m_HostService.BeginShutdown();
     if (m_CKContext)
     {
         m_CKContext->Reset();
@@ -820,6 +979,9 @@ void CGamePlayer::ShutdownEngine()
         m_InputManager = NULL;
 
         CKShutdown();
+        m_HostService.UnregisterActive();
+        PlayerLifecycle::ReleaseInstallation(PlayerHost::Active().installation);
+        PlayerHost::Active().Clear();
     }
 }
 
@@ -841,62 +1003,38 @@ CGamePlayer::Startup CGamePlayer::InitDriver(bool glWindow)
         CLogger::Get().Debug("Found %d render drivers", driverCount);
     }
 
+    auto &drivers = m_HostService.Drivers();
+    drivers = DriverMap{};
+    for (int i = 0; i < driverCount; ++i)
+    {
+        const auto *candidate = m_RenderManager->GetRenderDriverDescription(i);
+        if (candidate)
+            drivers.Add(i, candidate->DriverName, candidate->Caps2D.Family == CKRST_OPENGL);
+    }
+    const int selected = drivers.Resolve(m_Config, -1);
+    if (selected < 0)
+    {
+        SDL_SetError("Requested render driver is unavailable");
+        return Startup::NoDriver;
+    }
     if (m_Config.rasterizer.IsEmpty())
     {
-        // Keep every existing driver, including NULL, ahead of newly added GL.
-        int index = 0;
-        int selected = -1;
-        for (int rank = 0; rank < 3; ++rank)
+        const auto *candidate = m_RenderManager->GetRenderDriverDescription(selected);
+        const bool gl = candidate && candidate->Caps2D.Family == CKRST_OPENGL;
+        if (gl && !glWindow) return Startup::NumericGL;
+        if (!gl && glWindow)
         {
-            for (int i = 0; i < driverCount; ++i)
-            {
-                auto *candidate = m_RenderManager->GetRenderDriverDescription(i);
-                if (!candidate) continue;
-                const bool gl = candidate->Caps2D.Family == CKRST_OPENGL;
-                if ((strcmp(candidate->DriverName, "webgpu") == 0 ? 2 : gl ? 1 : 0) != rank) continue;
-                if (index++ != m_Config.driver) continue;
-                // SDL can set SDL_WINDOW_OPENGL without our Core profile attributes.
-                if (gl && !glWindow) return Startup::NumericGL;
-                if (!gl && glWindow)
-                {
-                    SDL_SetError("The selected OpenGL driver changed during startup");
-                    return Startup::NoDriver;
-                }
-                selected = i;
-            }
-        }
-        if (selected < 0)
-        {
-            SDL_SetError("No render driver at index %d", m_Config.driver);
+            SDL_SetError("The selected OpenGL driver changed during startup");
             return Startup::NoDriver;
         }
-        CLogger::Get().Info("Selected numeric driver %d (driver %d)", m_Config.driver, selected);
-        m_Config.driver = selected;
     }
-    else
-    {
-        m_Config.driver = -1;
-        for (int i = 0; i < driverCount; ++i)
-        {
-            VxDriverDesc *candidate = m_RenderManager->GetRenderDriverDescription(i);
-            if (candidate && m_Config.rasterizer.Compare(candidate->DriverName) == 0)
-            {
-                m_Config.driver = i;
-                break;
-            }
-        }
-        if (m_Config.driver < 0)
-        {
-            SDL_SetError("Requested rasterizer is unavailable");
-            return Startup::NoDriver;
-        }
-        CLogger::Get().Info("Selected rasterizer: %s (driver %d)", m_Config.rasterizer.CStr(), m_Config.driver);
-    }
+    m_Config.driver = selected;
+    CLogger::Get().Info("Selected render driver %d", selected);
 
     if (m_Config.manualSetup)
     {
         if (OpenSetupDialog())
-            SyncPersistentDisplayConfig();
+            m_HostService.CommitWindowMode();
         m_Config.manualSetup = false;
         m_PersistentConfig.manualSetup = false;
     }
@@ -912,27 +1050,28 @@ CGamePlayer::Startup CGamePlayer::InitDriver(bool glWindow)
     CLogger::Get().Debug("Render Driver Name: %s", drDesc->DriverName);
     CLogger::Get().Debug("Render Driver Desc: %s", drDesc->DriverDesc);
 
-    m_Config.screenMode = FindScreenMode(m_Config.width, m_Config.height, m_Config.bpp, m_Config.driver);
-    if (m_Config.screenMode == -1)
+    PlayerDisplayModeEntry selectedMode{};
+    if (!m_HostRuntime->ResolveMode(m_Config, m_Config.driver, selectedMode))
     {
         CLogger::Get().Error("Unable to find screen mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
         if (OpenSetupDialog())
         {
-            SyncPersistentDisplayConfig();
+            m_HostService.CommitWindowMode();
         }
         else
         {
             SetDefaultValuesForDriver();
         }
 
-        m_Config.screenMode = FindScreenMode(m_Config.width, m_Config.height, m_Config.bpp, m_Config.driver);
-        if (m_Config.screenMode == -1)
+        if (!m_HostRuntime->ResolveMode(m_Config, m_Config.driver, selectedMode))
         {
             CLogger::Get().Error("Unable to find screen mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
             return Startup::Failed;
         }
     }
 
+    m_Config.screenMode = selectedMode.nativeModeIndex;
+    m_Config.bpp = selectedMode.bpp;
     CLogger::Get().Debug("Screen Mode: %d x %d x %d", m_Config.width, m_Config.height, m_Config.bpp);
 
     return Startup::Ready;
@@ -1332,12 +1471,10 @@ int CGamePlayer::ExecutePlayerCommand(InterfaceManager *manager, const TTPlayerC
         return OnChangeScreenMode(command.param1, command.param0);
 
     case TT_PLAYER_COMMAND_GO_FULLSCREEN:
-        OnGoFullscreen();
-        return 1;
+        return m_HostService.SetUserFullscreen(true) ? 1 : 0;
 
     case TT_PLAYER_COMMAND_STOP_FULLSCREEN:
-        OnStopFullscreen();
-        return 1;
+        return m_HostService.SetUserFullscreen(false) ? 1 : 0;
 
     default:
         CLogger::Get().Warn("Unknown player command: %d", command.type);
@@ -1415,43 +1552,6 @@ void CGamePlayer::ResizeWindow()
     return;
 }
 
-int CGamePlayer::FindScreenMode(int width, int height, int bpp, int driver)
-{
-    if (!m_RenderManager)
-    {
-        CLogger::Get().Error("RenderManager is not initialized");
-        return -1;
-    }
-
-    VxDriverDesc *drDesc = m_RenderManager->GetRenderDriverDescription(driver);
-    if (!drDesc)
-    {
-        CLogger::Get().Error("Unable to find render driver %d.", driver);
-        return -1;
-    }
-
-#if CKVERSION == 0x13022002
-    const VxDisplayMode *displayModes = drDesc->DisplayModes;
-    const int displayModeCount = drDesc->DisplayModeCount;
-#else
-    const VxDisplayMode *displayModes = drDesc->DisplayModes.Begin();
-    const int displayModeCount = drDesc->DisplayModes.Size();
-#endif
-    int screenMode = FindBestDisplayModeIndex(displayModes, displayModeCount, width, height, bpp);
-    if (screenMode < 0 && m_Config.widescreen && !m_Config.fullscreen && m_SdlWindow)
-    {
-        // A window need not match a fullscreen mode. Keep its requested size
-        // and use the desktop mode for the Graphics menu's initial selection.
-        const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(m_SdlWindow));
-        if (desktop && width > 0 && height > 0 && width <= desktop->w && height <= desktop->h)
-            screenMode = FindBestDisplayModeIndex(displayModes, displayModeCount, desktop->w, desktop->h, bpp);
-    }
-    if (screenMode < 0)
-        CLogger::Get().Error("No matching screen mode found for %d x %d x %d", width, height, bpp);
-
-    return screenMode;
-}
-
 bool CGamePlayer::GetDisplayMode(int &width, int &height, int &bpp, int driver, int screenMode)
 {
     VxDriverDesc *drDesc = m_RenderManager->GetRenderDriverDescription(driver);
@@ -1479,19 +1579,12 @@ void CGamePlayer::SetDefaultValuesForDriver()
     m_Config.width = PLAYER_DEFAULT_WIDTH;
     m_Config.height = PLAYER_DEFAULT_HEIGHT;
     m_Config.bpp = PLAYER_DEFAULT_BPP;
-    SyncPersistentDisplayConfig();
-}
-
-void CGamePlayer::SyncPersistentDisplayConfig()
-{
-    // Keep the configured selector. Runtime driver indices depend on plugin order.
-    m_PersistentConfig.width = m_Config.width;
-    m_PersistentConfig.height = m_Config.height;
-    m_PersistentConfig.bpp = m_Config.bpp;
+    m_HostService.CommitWindowMode();
 }
 
 void CGamePlayer::SyncPersistentWindowPosition()
 {
+    m_HostService.NotifyConfigChanged();
     m_PersistentConfig.posX = m_Config.posX;
     m_PersistentConfig.posY = m_Config.posY;
 }
@@ -1547,29 +1640,10 @@ bool CGamePlayer::StopFullscreen()
     return true;
 }
 
-void CGamePlayer::SetFullscreenDisplayMode()
-{
-    if (m_SdlWindow)
-    {
-        if (!SDL_SetWindowFullscreenMode(m_SdlWindow, NULL))
-            CLogger::Get().Warn("Failed to set borderless fullscreen display mode: %s", SDL_GetError());
-        if (!SDL_SetWindowFullscreen(m_SdlWindow, true))
-            CLogger::Get().Warn("Failed to enter fullscreen: %s", SDL_GetError());
-        if (!SDL_SyncWindow(m_SdlWindow))
-            CLogger::Get().Warn("Failed to sync fullscreen window: %s", SDL_GetError());
-    }
-    return;
-}
-
 void CGamePlayer::RestoreDisplayMode()
 {
-    if (m_SdlWindow)
-    {
-        if (!SDL_SetWindowFullscreen(m_SdlWindow, false))
-            CLogger::Get().Warn("Failed to leave fullscreen: %s", SDL_GetError());
-        if (!SDL_SyncWindow(m_SdlWindow))
-            CLogger::Get().Warn("Failed to sync windowed mode: %s", SDL_GetError());
-    }
+    if (!ApplyBorderlessFullscreen(m_SdlWindow, false))
+        CLogger::Get().Warn("Failed to leave fullscreen: %s", SDL_GetError());
 }
 
 void CGamePlayer::SetWindowedWindowStyle()
@@ -1612,8 +1686,12 @@ void CGamePlayer::OnMove()
 {
     if (!m_Config.fullscreen)
     {
-        if (m_SdlWindow)
-            SDL_GetWindowPosition(m_SdlWindow, &m_Config.posX, &m_Config.posY);
+        int x, y;
+        if (!m_SdlWindow || !SDL_GetWindowPosition(m_SdlWindow, &x, &y) ||
+            (x == m_Config.posX && y == m_Config.posY))
+            return;
+        m_Config.posX = x;
+        m_Config.posY = y;
         if (m_State != eInitial)
             SyncPersistentWindowPosition();
     }
@@ -1636,10 +1714,11 @@ void CGamePlayer::OnSize()
             }
             if (width > 0 && height > 0)
             {
-                if (!m_Config.fullscreen && !IsRenderFullscreen())
+                if (IsRenderFullscreen())
+                    m_HostService.WindowResized(windowWidth, windowHeight);
+                else if (!m_Config.fullscreen)
                 {
-                    m_Config.width = windowWidth;
-                    m_Config.height = windowHeight;
+                    m_HostService.WindowResized(windowWidth, windowHeight);
                     if (m_RenderContext && (m_RenderContext->GetWidth() != width || m_RenderContext->GetHeight() != height))
                     {
                         CKERROR res = m_RenderContext->Resize(0, 0, width, height, VX_RESIZE_NOMOVE);
@@ -1698,7 +1777,7 @@ void CGamePlayer::OnActivateApp(bool active)
             {
                 if (firstDeActivate)
                     wasFullscreen = true;
-                OnStopFullscreen(false);
+                OnStopFullscreen();
             }
             else if (firstDeActivate)
             {
@@ -1711,7 +1790,7 @@ void CGamePlayer::OnActivateApp(bool active)
     else
     {
         if (wasFullscreen && !firstDeActivate)
-            OnGoFullscreen(false);
+            OnGoFullscreen();
 
         ClipCursor();
 
@@ -1797,7 +1876,7 @@ bool CGamePlayer::OnLoadCMO(const char *filename)
 void CGamePlayer::OnExitToSystem()
 {
     bool fullscreen = m_Config.fullscreen;
-    OnStopFullscreen(false);
+    OnStopFullscreen();
     m_Config.fullscreen = fullscreen;
     OnClose();
 }
@@ -1806,7 +1885,7 @@ void CGamePlayer::OnExitToTitle()
 {
 }
 
-int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
+int CGamePlayer::OnChangeScreenMode(int driver, int screenMode, const PlayerDisplayModeEntry *request)
 {
     // A resize cannot replace the native device or its SDL window type.
     if (driver != m_Config.driver)
@@ -1823,21 +1902,34 @@ int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
 
     // Synch to Screen re-applies the selected mode at startup. Re-selecting
     // the same mode should not overwrite a custom widescreen window size.
-    if (m_Config.widescreen && !m_Config.fullscreen && screenMode == m_Config.screenMode &&
+    if (!request && m_Config.widescreen && !m_Config.fullscreen && screenMode == m_Config.screenMode &&
         (width != m_Config.width || height != m_Config.height))
         return 1;
 
+    if (request)
+    {
+        // The desktop mode can be just the menu selection for a custom window.
+        width = request->width;
+        height = request->height;
+    }
+    const auto revision = m_HostService.ModeRevision();
     bool fullscreen = m_Config.fullscreen;
     if (fullscreen)
-        OnStopFullscreen(false);
+        OnStopFullscreen();
 
     ClipCursor();
+    int actualWidth = m_Config.width, actualHeight = m_Config.height;
+    if (!ApplyWindowSize(m_SdlWindow, width, height, actualWidth, actualHeight))
+    {
+        m_HostService.WindowResized(actualWidth, actualHeight);
+        if (fullscreen) OnGoFullscreen();
+        return 0;
+    }
 
     m_Config.screenMode = screenMode;
     m_Config.width = width;
     m_Config.height = height;
     m_Config.bpp = bpp;
-    SyncPersistentDisplayConfig();
 
     InterfaceManager *im = (InterfaceManager *)m_CKContext->GetManagerByGuid(TT_INTERFACE_MANAGER_GUID);
     if (im)
@@ -1846,33 +1938,33 @@ int CGamePlayer::OnChangeScreenMode(int driver, int screenMode)
         im->SetScreenMode(m_Config.screenMode);
     }
 
-    ResizeWindow();
-    if (m_SdlWindow)
-        SDL_SyncWindow(m_SdlWindow);
     int pixelWidth = m_Config.width;
     int pixelHeight = m_Config.height;
     GetWindowPixelSize(m_SdlWindow, m_MainWindow, m_Config.width, m_Config.height, pixelWidth, pixelHeight);
-    m_RenderContext->Resize(0, 0, pixelWidth, pixelHeight, VX_RESIZE_NOMOVE);
-
+    const auto status = m_RenderContext->Resize(0, 0, pixelWidth, pixelHeight, VX_RESIZE_NOMOVE);
     if (fullscreen)
-        OnGoFullscreen(false);
+        OnGoFullscreen();
 
-    return 1;
+    const bool applied = status == CK_OK && (!fullscreen || IsRenderFullscreen());
+    if (applied && !request)
+        m_HostService.CommitWindowMode(revision);
+    return applied;
 }
 
-void CGamePlayer::OnGoFullscreen(bool persistChange)
+void CGamePlayer::OnGoFullscreen()
 {
     Pause();
 
     ReleaseCursorClip();
 
     m_Config.fullscreen = true;
-    SetFullscreenDisplayMode();
+    const bool borderless = ApplyBorderlessFullscreen(m_SdlWindow, true);
+    if (!borderless)
+        CLogger::Get().Warn("Failed to enter borderless fullscreen: %s", SDL_GetError());
 
-    if (GoFullscreen())
+    if (borderless && GoFullscreen())
     {
-        if (persistChange)
-            m_PersistentConfig.fullscreen = true;
+        m_HostService.NotifyDisplayChanged(false);
 
         if (m_SdlWindow)
         {
@@ -1882,6 +1974,7 @@ void CGamePlayer::OnGoFullscreen(bool persistChange)
     }
     else
     {
+        m_Config.fullscreen = false;
         RestoreDisplayMode();
         SetWindowedWindowStyle();
     }
@@ -1889,7 +1982,7 @@ void CGamePlayer::OnGoFullscreen(bool persistChange)
     Play();
 }
 
-void CGamePlayer::OnStopFullscreen(bool persistChange)
+void CGamePlayer::OnStopFullscreen()
 {
     Pause();
 
@@ -1898,8 +1991,7 @@ void CGamePlayer::OnStopFullscreen(bool persistChange)
     const int windowedHeight = m_Config.height;
     if (StopFullscreen())
     {
-        if (persistChange)
-            m_PersistentConfig.fullscreen = false;
+        m_HostService.NotifyDisplayChanged(false);
 
         if (fullscreen)
         {
@@ -1934,8 +2026,5 @@ void CGamePlayer::OnSwitchFullscreen()
     if (m_State == eInitial)
         return;
 
-    if (!IsRenderFullscreen())
-        OnGoFullscreen(true);
-    else
-        OnStopFullscreen(true);
+    m_HostService.SetUserFullscreen(!IsRenderFullscreen());
 }

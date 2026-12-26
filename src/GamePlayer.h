@@ -4,6 +4,8 @@
 #include "CKAll.h"
 
 #include "GameConfig.h"
+#include "HostApi.h"
+#include <memory>
 #include "XString.h"
 
 struct SDL_Window;
@@ -19,7 +21,7 @@ public:
     ~CGamePlayer();
 
     bool Init(const CGameConfig &config);
-    bool Init(const CGameConfig &runtimeConfig, const CGameConfig &persistentConfig);
+    bool Init(const CGameConfig &runtimeConfig, const CGameConfig &persistentConfig, const bool *cli = nullptr);
     bool Load(const char *filename = NULL);
 
     void Run();
@@ -81,16 +83,13 @@ private:
 
     void ResizeWindow();
 
-    int FindScreenMode(int width, int height, int bpp, int driver);
     bool GetDisplayMode(int &width, int &height, int &bpp, int driver, int screenMode);
     void SetDefaultValuesForDriver();
-    void SyncPersistentDisplayConfig();
     void SyncPersistentWindowPosition();
 
     bool IsRenderFullscreen() const;
     bool GoFullscreen();
     bool StopFullscreen();
-    void SetFullscreenDisplayMode();
     void RestoreDisplayMode();
     void SetWindowedWindowStyle();
 
@@ -111,9 +110,9 @@ private:
     bool OnLoadCMO(const char *filename);
     void OnExitToSystem();
     void OnExitToTitle();
-    int OnChangeScreenMode(int driver, int screenMode);
-    void OnGoFullscreen(bool persistChange = true);
-    void OnStopFullscreen(bool persistChange = true);
+    int OnChangeScreenMode(int driver, int screenMode, const PlayerDisplayModeEntry *request = nullptr);
+    void OnGoFullscreen();
+    void OnStopFullscreen();
     void OnSwitchFullscreen();
 
     static int HandlePlayerCommand(InterfaceManager *manager, const TTPlayerCommand &command, void *userData);
@@ -138,6 +137,10 @@ private:
     float m_MenuScale = 0;
     bool m_AltEnterShortcutDown;
     bool m_AltF4ShortcutDown;
+    class HostRuntimeAdapter;
+    std::unique_ptr<HostRuntimeAdapter> m_HostRuntime;
+    PlayerHostService m_HostService;
+    bool m_CliOverrides[CGameConfig::eFieldCount] = {};
     CGameConfig m_Config;
     CGameConfig m_PersistentConfig;
     XString m_StartupError;
