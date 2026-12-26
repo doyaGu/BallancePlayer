@@ -31,6 +31,7 @@ function(add_player_test test_name)
     target_link_libraries(${test_name} PRIVATE
             gtest_main
             gmock
+            SDL3::SDL3
             ${TEST_DEPENDENCIES}
     )
 
@@ -83,6 +84,39 @@ add_player_test(CmdlineParserTest
         DEPENDENCIES VxMath
 )
 
+add_library(HostApiCAbiCompile OBJECT HostApiCAbiCompile.c)
+target_include_directories(HostApiCAbiCompile PRIVATE "${PLAYER_INCLUDE_DIR}")
+add_dependencies(player_ci_tests HostApiCAbiCompile)
+if (MSVC)
+    target_compile_options(HostApiCAbiCompile PRIVATE /Gz /Zp1 /WX)
+endif ()
+
+add_player_test(HostApiTest
+        SOURCES HostApiTest.cpp
+        ${PLAYER_SOURCE_DIR}/HostApi.cpp
+        ${PLAYER_SOURCE_DIR}/Installation.cpp
+        ${PLAYER_SOURCE_DIR}/CmdlineParser.cpp
+        ${PLAYER_SOURCE_DIR}/PlayerOptions.cpp
+        ${PLAYER_SOURCE_DIR}/GameConfig.cpp
+        ${PLAYER_SOURCE_DIR}/IniFile.cpp
+        ${PLAYER_SOURCE_DIR}/Utils.cpp
+        DEPENDENCIES CK2 VxMath
+)
+target_include_directories(HostApiTest PRIVATE "${PROJECT_BINARY_DIR}/src/generated")
 if (WIN32 AND MSVC)
     target_sources(GameConfigTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/Player.manifest")
+endif ()
+
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+add_test(NAME HostProcessTest
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host_process.py" $<TARGET_FILE:HostApiTest>)
+set_tests_properties(HostProcessTest PROPERTIES TIMEOUT 120)
+
+option(PLAYER_TEST_PACKAGE "Test the standalone Windows Release ZIP (requires Python pefile)" OFF)
+if (PLAYER_TEST_PACKAGE)
+    add_test(NAME HostPackageTest
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host_package.py"
+                     sdl-windows-x64 "${PROJECT_BINARY_DIR}"
+             CONFIGURATIONS Release)
+    set_tests_properties(HostPackageTest PROPERTIES TIMEOUT 180)
 endif ()

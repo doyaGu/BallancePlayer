@@ -2,6 +2,7 @@
 #include "XPathText.h"
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <chrono>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -139,7 +140,8 @@ TEST(PlayerOptionsTest, ConfigPathDoesNotStopFurtherPathScanning) {
 }
 
 TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_all_paths";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_all_paths-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::remove_all(testRoot);
     fs::create_directories(testRoot);
 
@@ -170,7 +172,8 @@ TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
 }
 
 TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirectories) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_missing_paths";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_missing_paths-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::remove_all(testRoot);
 
     const PathOptionCase directoryPathOptions[] = {
@@ -222,7 +225,8 @@ TEST(PlayerOptionsTest, CompositionPathDoesNotRecomputeRootDerivedPaths) {
 }
 
 TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_root";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(testRoot / "Plugins");
     fs::create_directories(testRoot / "RenderEngines");
     fs::create_directories(testRoot / "Managers");
@@ -250,6 +254,7 @@ TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
 TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTruncation) {
     // The root fits in MAX_PATH; its Plugins directory does not.
     const fs::path temp = fs::temp_directory_path();
+    ASSERT_LT(XPathText(temp).Size(), static_cast<size_t>(MAX_PATH - 8));
     XText longName(static_cast<size_t>(MAX_PATH) - 8 - XPathText(temp).Size(), 'r');
     fs::path testRoot = temp / longName.CStr();
     XText rootString = XPathText(testRoot);
@@ -267,8 +272,10 @@ TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTrunc
 }
 
 TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_root_explicit";
-    fs::path customPlugins = fs::temp_directory_path() / "playeroptions_custom_plugins";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root_explicit-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path customPlugins = fs::temp_directory_path() / ("playeroptions_custom_plugins-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(testRoot / "RenderEngines");
     fs::create_directories(testRoot / "Managers");
     fs::create_directories(testRoot / "BuildingBlocks");
