@@ -2,14 +2,16 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
+import zipfile
 
 
 # A PowerShell function shadows the executable. No credentials or network required.
 HARNESS = r"""
-param($Root, $Build, $OutputDir, $Mode, $Runtime)
+param($Root, $Build, $OutputDir, $Mode, $Toolchain, $Runtime)
 $ErrorActionPreference = "Stop"
 function global:gh {
     if ($Mode -in "prepare", "package") { throw "Unexpected gh call" }
@@ -18,10 +20,10 @@ function global:gh {
     $global:LASTEXITCODE = 0
 }
 $options = @{
-    Toolchain = "MSVC2022"
     OutputDir = $OutputDir
     MsvcBuildDir = $Build
 }
+if ($Toolchain -ne "All") { $options.Toolchain = $Toolchain }
 if ($Runtime) {
     if ($Mode -eq "package") { $options.Win32RuntimeDir = $Runtime }
     else { $options.RuntimeDir = $Runtime }
@@ -44,6 +46,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build")
     parser.add_argument("--runtime-dir")
+    parser.add_argument("--both", action="store_true", help="also exercise the default release with NMAKE outputs")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     version = (root / "VERSION").read_text().strip()
@@ -54,13 +57,15 @@ def main():
         harness = output / "offline.ps1"
         harness.write_text(HARNESS, encoding="ascii")
         calls = output / "calls.jsonl"
-        archive = output / f"BallancePlayer-{version}-virtools-windows-x86.zip"
-        sidecar = archive.with_suffix(".zip.sha256")
+        packages = {"msvc2022": "MSVC 2022"}
+        if args.both:
+            packages = {"vc6": "Visual C++ 6.0", **packages}
+        archives = [output / f"BallancePlayer-{version}-{key}-x86.zip" for key in packages]
         notes = output / f"BallancePlayer-{version}-release-notes.md"
 
         def run(mode, reject=None):
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                       "-File", harness, root, args.build, output, mode]
+                       "-File", harness, root, args.build, output, mode, "All" if args.both else "MSVC2022"]
             if args.runtime_dir:
                 command.append(args.runtime_dir)
             result = subprocess.run(command, cwd=output, stdout=subprocess.PIPE,
@@ -69,35 +74,73 @@ def main():
                 raise RuntimeError(result.stdout.decode(errors="replace"))
 
         run("package")
-        original = archive.read_bytes()
-        digest = hashlib.sha256(original).hexdigest()
-        expected = f"{digest}  {archive.name}\n".encode("ascii")
-        if sidecar.read_bytes() != expected:
-            raise AssertionError("incorrect SHA-256 file")
+        originals = {path: path.read_bytes() for path in archives}
+        header = output / "HostApi.h"
+        original_header = (root / "include/BallancePlayer/HostApi.h").read_bytes()
+        if header.read_bytes() != original_header:
+            raise AssertionError("incorrect standalone header")
+        for archive in archives:
+            expected = ["Player.exe", "ConfigTool.exe", "README.md", "README_zh-CN.md", "LICENSE"]
+            with zipfile.ZipFile(archive) as package:
+                if sorted(package.namelist()) != sorted(f"{archive.stem}/{name}" for name in expected):
+                    raise AssertionError(package.namelist())
         run("prepare")
-        if calls.exists() or archive.read_bytes() != original:
+        if calls.exists() or any(path.read_bytes() != data for path, data in originals.items()):
             raise AssertionError("offline verification published or rebuilt assets")
         intro = (root / f"docs/releases/{tag}.md").read_text(encoding="utf-8").rstrip()
         text = notes.read_text(encoding="utf-8-sig")
-        if not text.startswith(intro) or digest not in text or archive.name not in text or "SDL" in text.upper():
+        changelog = (root / "README.md").read_text(encoding="utf-8")
+        if not re.fullmatch(rf"# {re.escape(tag)} \(\d{{4}}-\d{{2}}-\d{{2}}\)", intro.splitlines()[0]):
+            raise AssertionError("expected a dated version heading")
+        if "\n##" + intro + "\n" not in changelog:
+            raise AssertionError("release notes differ from the dated changelog")
+        if not (text.startswith(intro)
+                and "Attached packages:" in text
+                and "Each package contains:" in text and "HostApi.h" in intro
+                and "HostApi.h" not in text.split("Each package contains:")[1]
+                and "SHA256 checksum files" in text and "SDL" not in text.upper()
+                and text.count(".zip:") == len(archives)):
             raise AssertionError(text)
 
-        # Pre-existing unrelated packages must never enter the release.
-        (output / f"BallancePlayer-{version}-sdl-windows-x64.zip").write_bytes(b"old")
-        sidecar.write_bytes(b"invalid")
-        run("create", reject=b"checksum mismatch")
-        sidecar.write_bytes(expected)
-        archive.unlink()
-        run("create", reject=b"FileNotFoundError")
+        for suffix in ("sdl-windows-x64", "virtools-windows-x86"):
+            (output / f"BallancePlayer-{version}-{suffix}.zip").write_bytes(b"old")
+        assets = []
+        for archive, label in zip(archives, packages.values()):
+            if f"- {archive.name}: {label} x86 build" not in text:
+                raise AssertionError(text)
+            sidecar = archive.with_suffix(".zip.sha256")
+            assets.extend([str(archive), str(sidecar)])
+            digest = hashlib.sha256(originals[archive]).hexdigest()
+            expected = f"{digest}  {archive.name}\n".encode("ascii")
+            if sidecar.read_bytes() != expected:
+                raise AssertionError("incorrect SHA-256 file")
+            sidecar.write_bytes(b"invalid")
+            run("create", reject=b"checksum mismatch")
+            sidecar.write_bytes(expected)
+            archive.unlink()
+            run("create", reject=b"FileNotFoundError")
+            archive.write_bytes(originals[archive])
+        if args.both:
+            # A valid checksum for the other toolchain must not allow a mislabeled build.
+            archive.write_bytes(originals[archives[0]])
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sidecar.write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+            run("create", reject=b"missing, duplicate")
+            archive.write_bytes(originals[archive])
+            sidecar.write_bytes(expected)
+        assets.append(str(header))
+        header.unlink()
+        run("create", reject=b"missing or stale HostApi.h")
+        header.write_bytes(b"stale")
+        run("create", reject=b"missing or stale HostApi.h")
+        header.write_bytes(original_header)
         if calls.exists():
             raise AssertionError("invalid assets reached gh")
-        archive.write_bytes(original)
         run("create")
         run("replace")
-        assets = [str(archive), str(sidecar)]
         commands = [json.loads(line) for line in calls.read_text(encoding="utf-8-sig").splitlines()]
         if commands != [
-            ["release", "create", tag, *assets, "--title", f"BallancePlayer {release}",
+            ["release", "create", tag, *assets, "--title", tag,
              "--notes-file", str(notes), "--draft", "--prerelease"],
             ["release", "upload", tag, *assets, "--clobber"],
         ]:

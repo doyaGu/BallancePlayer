@@ -26,12 +26,12 @@ def check(build, *options):
         subprocess.run(command, check=True)
         artifact, = Path(directory).glob("*.zip")
         version = (root / "VERSION").read_text().strip()
-        if artifact.name != f"BallancePlayer-{version}-virtools-windows-x86.zip":
+        if artifact.name != f"BallancePlayer-{version}-msvc2022-x86.zip":
             raise AssertionError(artifact.name)
         with zipfile.ZipFile(artifact) as package:
-            expected = ["Bin/Player.exe", "Bin/ConfigTool.exe", "include/BallancePlayer/HostApi.h",
+            expected = ["Player.exe", "ConfigTool.exe",
                         "README.md", "README_zh-CN.md", "LICENSE"]
-            if sorted(package.namelist()) != sorted(expected):
+            if sorted(package.namelist()) != sorted(f"{artifact.stem}/{name}" for name in expected):
                 raise AssertionError(package.namelist())
         sidecar = artifact.with_suffix(".zip.sha256")
 
@@ -47,7 +47,7 @@ def check(build, *options):
             reject("missing runtime")
             with zipfile.ZipFile(artifact) as package:
                 for dll in ("CK2.dll", "VxMath.dll"):
-                    (Path(runtime) / dll).write_bytes(package.read("Bin/Player.exe"))
+                    (Path(runtime) / dll).write_bytes(package.read(f"{artifact.stem}/Player.exe"))
             reject("missing import")
             del command[-2:]
 
@@ -64,7 +64,7 @@ def check(build, *options):
 
         sidecar.write_text("incorrect", encoding="ascii")
         reject("checksum mismatch")
-        companion = "Bin/ConfigTool.exe"
+        companion = f"{artifact.stem}/ConfigTool.exe"
         with zipfile.ZipFile(artifact) as package:
             files = {name: package.read(name) for name in package.namelist()}
         for omit, reason in [(companion, "missing, duplicate"), (None, "archive differs")]:

@@ -132,7 +132,8 @@ def main():
     expected = dict(schemaVersion=1, hostId="player", version=version, runtime=runtime,
                     os=os_name, arch=arch, hostApi=dict(major=1, minor=0),
                     capabilities=dict(installationLock=1, startupBarrier=1, cleanup=1, normalExit=1))
-    artifact = args.out.resolve() / f"BallancePlayer-{version}-{args.target}.zip"
+    toolchain = "vc6" if args.vc6 else "msvc2022"
+    artifact = args.out.resolve() / f"BallancePlayer-{version}-{toolchain}-x86.zip"
     sidecar = artifact.with_suffix(".zip.sha256")
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=artifact.parent) as folder:
@@ -140,22 +141,30 @@ def main():
         if args.vc6:
             stage = ROOT
             fixture = ROOT / "Release/Player/Vc6HostTest.exe"
-            for name in ("Player.exe", "ConfigTool.exe"):
-                with pefile.PE(str(stage / "Bin" / name)) as pe:
-                    require(pe.OPTIONAL_HEADER.MajorLinkerVersion == 6, f"expected VC6 build: {name}")
         else:
             build = args.build.resolve()
             stage = work / "stage"
             subprocess.run(["cmake", "--install", build, "--prefix", stage,
                             "--config", "Release", "--component", "Runtime"], check=True)
             fixture = build / "tests/Release/HostApiTest.exe"
+        for name in ("Player.exe", "ConfigTool.exe"):
+            with pefile.PE(str(stage / "Bin" / name), fast_load=True) as pe:
+                linker = pe.OPTIONAL_HEADER
+                valid = (linker.MajorLinkerVersion == 6 if args.vc6 else
+                         linker.MajorLinkerVersion == 14 and linker.MinorLinkerVersion >= 30)
+                require(valid, f"expected {toolchain} build: {name}")
         engine = resolve_runtime(args.runtime_dir)
-        files = {"Bin/" + name: stage / "Bin" / name
+        files = {name: stage / "Bin" / name
                  for name in ("Player.exe", "ConfigTool.exe")}
-        for name in ("README.md", "README_zh-CN.md", "LICENSE", "include/BallancePlayer/HostApi.h"):
+        for name in ("README.md", "README_zh-CN.md", "LICENSE"):
             files[name] = ROOT / name
+        files = {f"{artifact.stem}/{name}": source for name, source in files.items()}
+        header = ROOT / "include/BallancePlayer/HostApi.h"
+        attachment = artifact.parent / header.name
         if args.verify_only:
             require(sidecar.read_text(encoding="ascii") == checksum(artifact), "checksum mismatch")
+            require(attachment.is_file() and attachment.read_bytes() == header.read_bytes(),
+                    "missing or stale HostApi.h attachment")
             candidate = artifact
         else:
             candidate = work / artifact.name
@@ -163,11 +172,13 @@ def main():
                 for name, source in sorted(files.items()):
                     package.write(source, name)
         verify_zip(candidate, files, expected, work / "extracted")
-        actual = verify_runtime(work / "extracted/Bin", engine, fixture, work)
+        actual = verify_runtime(work / "extracted" / artifact.stem, engine, fixture, work)
         require(same_descriptor(actual, expected), "HostApiTest returned incompatible capabilities")
         if not args.verify_only:
             digest = work / sidecar.name
             digest.write_bytes(checksum(candidate).encode("ascii"))
+            shutil.copyfile(header, work / header.name)
+            (work / header.name).replace(attachment)
             candidate.replace(artifact)
             digest.replace(sidecar)
     print("Verified", checksum(artifact).strip())

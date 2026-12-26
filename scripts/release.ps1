@@ -1,6 +1,6 @@
 param(
-    [ValidateSet("VC6", "MSVC2022")]
-    [string]$Toolchain = "VC6",
+    [ValidateSet("All", "VC6", "MSVC2022")]
+    [string]$Toolchain = "All",
     [string]$Vc6Root = $env:VC6_ROOT,
     [ValidateSet("Release")]
     [string]$Configuration = "Release",
@@ -60,33 +60,41 @@ $packageOptions = @{
 }
 & "$PSScriptRoot\package.ps1" @packageOptions
 
-# Only the package just verified by package.ps1 may be attached, even in a reused dist.
-$name = "BallancePlayer-$version-virtools-windows-x86.zip"
-$zipPath = Join-Path $OutputDir $name
-$assets = @($zipPath, "$zipPath.sha256")
-$sha = [System.Security.Cryptography.SHA256]::Create()
-$stream = [System.IO.File]::OpenRead($zipPath)
-try {
-    $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
-} finally {
-    $stream.Dispose()
-    $sha.Dispose()
+# Only attach the selected, verified builds, even when reusing an output directory.
+$assets = @()
+$packages = @()
+$labels = [ordered]@{ vc6 = "Visual C++ 6.0"; msvc2022 = "MSVC 2022" }
+foreach ($id in $labels.Keys) {
+    if ($Toolchain -ne "All" -and $Toolchain -ne $id) { continue }
+    $name = "BallancePlayer-$version-$id-x86.zip"
+    $zipPath = Join-Path $OutputDir $name
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($zipPath)
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+    if ((Get-Content -LiteralPath "$zipPath.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
+        throw "Invalid SHA-256 file for $name"
+    }
+    $assets += @($zipPath, "$zipPath.sha256")
+    $packages += "- $($name): $($labels[$id]) x86 build"
 }
-if ((Get-Content -LiteralPath "$zipPath.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
-    throw "Invalid SHA-256 file for $name"
-}
+
+$assets += Join-Path $OutputDir "HostApi.h"
 
 $notesPath = Join-Path $OutputDir "BallancePlayer-$version-release-notes.md"
 $preparedNotesPath = Join-Path $root "docs\releases\v$releaseVersion.md"
-$notesIntro = (Get-Content -LiteralPath $preparedNotesPath -Encoding UTF8 -Raw).TrimEnd()
-@"
-$notesIntro
-
-## Download
-
-- $name
-- SHA-256: $digest
-"@ | Set-Content -LiteralPath $notesPath -Encoding UTF8
+$intro = (Get-Content -LiteralPath $preparedNotesPath -Encoding UTF8 -Raw).TrimEnd()
+$lines = @($intro, "", "Attached packages:") + $packages + @(
+    "", "Each package contains:",
+    "- Player.exe", "- ConfigTool.exe",
+    "- README.md / README_zh-CN.md", "- LICENSE",
+    "", "SHA256 checksum files are attached next to the packages."
+)
+[System.IO.File]::WriteAllLines($notesPath, [string[]]$lines)
 
 if ($PrepareOnly) {
     Write-Host "Release assets and notes prepared for $Tag"
@@ -100,7 +108,7 @@ try {
         Invoke-Checked (@("gh", "release", "upload", $Tag) + $assets + @("--clobber"))
     } else {
         $command = @("gh", "release", "create", $Tag) + $assets +
-            @("--title", "BallancePlayer $releaseVersion", "--notes-file", $notesPath)
+            @("--title", "v$releaseVersion", "--notes-file", $notesPath)
         if ($Draft) { $command += "--draft" }
         if ($Prerelease) { $command += "--prerelease" }
         Invoke-Checked $command

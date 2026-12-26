@@ -37,7 +37,7 @@ BallancePlayer 支持原版 `Bin` 布局和扁平布局。
 
 ### 原版 `Bin` 布局
 
-1. 将压缩包 `Bin` 目录中的 `Player.exe` 和 `ConfigTool.exe` 复制到游戏的 `Bin` 目录，保留原有运行库和 `Player.ini`。
+1. 将解压后目录中的 `Player.exe` 和 `ConfigTool.exe` 复制到游戏的 `Bin` 目录，保留原有运行库和 `Player.ini`。
 2. 保持 `base.cmo`、`Database.tdb`、`Sounds`、`Textures`、`3D Entities` 等资源位于游戏文件夹。
 3. 运行 `Bin\Player.exe` 启动游戏，无需设置兼容模式。
 
@@ -219,7 +219,7 @@ Player.exe [OPTIONS]
 
 **变更**
 
-- 调整 Windows 发布包布局，将两个可执行文件放入 `Bin` 目录，并在 `include/BallancePlayer` 目录中提供公共头文件 `HostApi.h`。
+- 公共头文件 `HostApi.h` 作为独立的发布附件提供。
 
 ### v0.3.9（2026-09-24）
 

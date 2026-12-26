@@ -37,7 +37,7 @@ BallancePlayer supports both the original `Bin` layout and a flat layout.
 
 ### Original `Bin` layout
 
-1. Copy `Player.exe` and `ConfigTool.exe` from the package's `Bin` folder into the game's `Bin` folder. Keep the existing runtime DLLs and `Player.ini`.
+1. Copy `Player.exe` and `ConfigTool.exe` from the extracted folder into the game's `Bin` folder. Keep the existing runtime DLLs and `Player.ini`.
 2. Keep game assets such as `base.cmo`, `Database.tdb`, `Sounds`, `Textures`, and `3D Entities` in the game folder.
 3. Launch the game by running `Bin\Player.exe`. No need to set compatibility mode.
 
@@ -218,7 +218,7 @@ If you have any bugs or requests, please open an issue in this repository: [Ball
 
 **Changes**
 
-- Updated the Windows release package to include both executables in `Bin` and the public `HostApi.h` header in `include/BallancePlayer`.
+- The public header `HostApi.h` is available as a separate release attachment.
 
 ### v0.3.9 (2026-09-24)
 

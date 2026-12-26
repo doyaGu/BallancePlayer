@@ -1,6 +1,6 @@
 param(
-    [ValidateSet("VC6", "MSVC2022")]
-    [string]$Toolchain = "MSVC2022",
+    [ValidateSet("All", "VC6", "MSVC2022")]
+    [string]$Toolchain = "All",
     [string]$Vc6Root = $env:VC6_ROOT,
     [ValidateSet("Release")]
     [string]$Configuration = "Release",
@@ -13,8 +13,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-Push-Location -LiteralPath $root
-try {
+
+function New-PlayerPackage([string]$Toolchain) {
     if ($Toolchain -eq "VC6" -and -not ($SkipBuild -or $VerifyOnly)) {
         $nmake = "nmake.exe"
         $flags = @("/nologo", "CFG=Release")
@@ -41,6 +41,16 @@ try {
     if ($VerifyOnly) { $options += "--verify-only" }
     python @options
     if ($LASTEXITCODE) { throw "Player package validation failed" }
+}
+
+Push-Location -LiteralPath $root
+try {
+    if ($Toolchain -eq "All") {
+        New-PlayerPackage "VC6"
+        New-PlayerPackage "MSVC2022"
+    } else {
+        New-PlayerPackage $Toolchain
+    }
 } finally {
     Pop-Location
 }
