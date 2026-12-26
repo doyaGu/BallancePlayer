@@ -37,13 +37,13 @@ BallancePlayer 支持原版 `Bin` 布局和扁平布局。
 
 ### 原版 `Bin` 布局
 
-1. 将提供的压缩包解压至游戏文件夹中的 `Bin` 目录。
+1. 将压缩包 `Bin` 目录中的 `Player.exe` 和 `ConfigTool.exe` 复制到游戏的 `Bin` 目录，保留原有运行库和 `Player.ini`。
 2. 保持 `base.cmo`、`Database.tdb`、`Sounds`、`Textures`、`3D Entities` 等资源位于游戏文件夹。
 3. 运行 `Bin\Player.exe` 启动游戏，无需设置兼容模式。
 
 ### 扁平布局
 
-也可以将 `Player.exe`、`base.cmo`、`Database.tdb`、资源文件夹和运行时 DLL 放在同一目录。若 `Player.exe` 旁存在 `base.cmo`，默认根路径会自动使用可执行文件所在目录。
+也可以将 `Player.exe`、`ConfigTool.exe`、`base.cmo`、`Database.tdb`、资源文件夹和运行时 DLL 放在同一目录。若 `Player.exe` 旁存在 `base.cmo`，默认根路径会自动使用可执行文件所在目录。
 
 ## 从源码构建
 
@@ -204,6 +204,22 @@ Player.exe [OPTIONS]
 如果你有任何问题或功能请求，请在 GitHub 上进行反馈：[BallancePlayer](https://github.com/doyaGu/BallancePlayer)。
 
 ## 更新日志
+
+### v0.4.0（2026-12-26）
+
+**新功能**
+
+- 新增安装目录互锁，启动时检查是否存在未完成的安装事务。
+- 新增 `player.host`、`player.config` 和 `player.display` 1.0 接口，支持生命周期协调、配置管理和显示模式调整。
+- 新增 `FixLifeHud` 设置和 `--disable-life-hud-fix` 命令行选项，可单独控制生命栏位置修复。
+
+**问题修复**
+
+- 修复获得或失去生命时生命栏的位置偏移。
+
+**变更**
+
+- 调整 Windows 发布包布局，将两个可执行文件放入 `Bin` 目录，并在 `include/BallancePlayer` 目录中提供公共头文件 `HostApi.h`。
 
 ### v0.3.9（2026-09-24）
 

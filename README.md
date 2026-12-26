@@ -37,13 +37,13 @@ BallancePlayer supports both the original `Bin` layout and a flat layout.
 
 ### Original `Bin` layout
 
-1. Extract the provided package into the `Bin` directory of your game folder.
+1. Copy `Player.exe` and `ConfigTool.exe` from the package's `Bin` folder into the game's `Bin` folder. Keep the existing runtime DLLs and `Player.ini`.
 2. Keep game assets such as `base.cmo`, `Database.tdb`, `Sounds`, `Textures`, and `3D Entities` in the game folder.
 3. Launch the game by running `Bin\Player.exe`. No need to set compatibility mode.
 
 ### Flat layout
 
-You may also place `Player.exe`, `base.cmo`, `Database.tdb`, asset folders, and runtime DLLs in the same directory. When `base.cmo` is found next to `Player.exe`, the default root path becomes the executable directory.
+You may also place `Player.exe`, `ConfigTool.exe`, `base.cmo`, `Database.tdb`, asset folders, and runtime DLLs in the same directory. When `base.cmo` is found next to `Player.exe`, the default root path becomes the executable directory.
 
 ## Building from Source
 
@@ -203,6 +203,22 @@ Player.exe [OPTIONS]
 If you have any bugs or requests, please open an issue in this repository: [BallancePlayer](https://github.com/doyaGu/BallancePlayer).
 
 ## ChangeLog
+
+### v0.4.0 (2026-12-26)
+
+**New Features**
+
+- Added installation locks and startup checks for interrupted updates.
+- Added `player.host`, `player.config` and `player.display` 1.0 for lifecycle, configuration and display integration.
+- Added the `FixLifeHud` setting and the `--disable-life-hud-fix` option to control the life bar fix.
+
+**Bug Fixes**
+
+- Fixed an issue where the life bar shifted when gaining or losing a life.
+
+**Changes**
+
+- Updated the Windows release package to include both executables in `Bin` and the public `HostApi.h` header in `include/BallancePlayer`.
 
 ### v0.3.9 (2026-09-24)
 

@@ -87,3 +87,21 @@ find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 add_test(NAME HostProcessTest
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host_process.py" $<TARGET_FILE:HostApiTest>)
 set_tests_properties(HostProcessTest PROPERTIES TIMEOUT 120)
+
+option(PLAYER_TEST_PACKAGE "Test the standalone Windows Release ZIP (requires Python pefile)" OFF)
+if (PLAYER_TEST_PACKAGE)
+    set(PLAYER_TEST_WIN_RUNTIME "" CACHE PATH "Win32 engine directory (defaults to PATH)")
+    set(_runtime_args)
+    if (PLAYER_TEST_WIN_RUNTIME)
+        list(APPEND _runtime_args --runtime-dir "${PLAYER_TEST_WIN_RUNTIME}")
+    endif ()
+    add_test(NAME HostPackageTest
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/host_package.py"
+                     "${PROJECT_BINARY_DIR}" ${_runtime_args}
+             CONFIGURATIONS Release)
+    add_test(NAME StandaloneReleaseTest
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/standalone_release.py"
+                     "${PROJECT_BINARY_DIR}" ${_runtime_args}
+             CONFIGURATIONS Release)
+    set_tests_properties(HostPackageTest StandaloneReleaseTest PROPERTIES TIMEOUT 180)
+endif ()
