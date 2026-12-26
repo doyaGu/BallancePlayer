@@ -137,7 +137,7 @@ __attribute__((section(".bphost"), used))
 const char descriptor[] =
     "{\"schemaVersion\":1,\"hostId\":\"player\",\"version\":\"" PLAYER_VERSION
     "\",\"runtime\":\"sdl\",\"os\":\"" BP_OS "\",\"arch\":\"" BP_ARCH "\","
-    "\"hostApi\":{\"major\":1,\"minor\":1},\"capabilities\":{"
+    "\"hostApi\":{\"major\":1,\"minor\":0},\"capabilities\":{"
     "\"installationLock\":1,\"startupBarrier\":1,\"cleanup\":1,\"normalExit\":1}}";
 const char *BP_CDECL Capabilities() { return descriptor; }
 bp_int32_t BP_CDECL Locked() {

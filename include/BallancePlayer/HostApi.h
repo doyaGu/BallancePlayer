@@ -46,7 +46,7 @@ extern "C" {
 
 #define BP_HOST_INTERFACE_ID       "player.host"
 #define BP_HOST_INTERFACE_MAJOR    1
-#define BP_HOST_INTERFACE_MINOR    1
+#define BP_HOST_INTERFACE_MINOR    0
 
 #define BP_CONFIG_INTERFACE_ID     "player.config"
 #define BP_CONFIG_INTERFACE_MAJOR  1
@@ -107,7 +107,7 @@ BP_HOST_EXPORT bp_int32_t BP_CDECL BP_GetHostInterface(
     const void **outInterface);
 
 /* ============================================================================
- * 1. player.host (v1.1)
+ * 1. player.host (v1.0)
  * ============================================================================ */
 
 typedef enum BP_HostCapability {
@@ -196,7 +196,7 @@ typedef struct BP_HostInterface {
     /* Schedules graceful shutdown and relaunch after releasing the instance mutex.
      * Returns BP_ERROR_BUSY if a restart is already scheduled. */
     bp_int32_t (BP_CDECL *RequestRestart)(const BP_RestartRequest *request);
-    /* v1.1. Static UTF-8 JSON from .bphost. Installation state is main-thread only. */
+    /* Static UTF-8 JSON from .bphost. Installation state is main-thread only. */
     const char *(BP_CDECL *GetCapabilities)(void);
     bp_int32_t (BP_CDECL *HasInstallationLock)(void);
     /* Main thread. Step returns BP_ERROR_BUSY to keep pumping events without
@@ -205,8 +205,7 @@ typedef struct BP_HostInterface {
         bp_int32_t (BP_CDECL *step)(void *), void (BP_CDECL *notifyExit)(void *));
     bp_int32_t (BP_CDECL *CompleteCleanup)(void *owner);
 } BP_HostInterface;
-#define BP_HOST_INTERFACE_1_1_SIZE BP_STRUCT_END(BP_HostInterface, CompleteCleanup)
-#define BP_HOST_INTERFACE_1_0_SIZE BP_STRUCT_END(BP_HostInterface, RequestRestart)
+#define BP_HOST_INTERFACE_1_0_SIZE BP_STRUCT_END(BP_HostInterface, CompleteCleanup)
 
 /* ============================================================================
  * 2. player.config (v1.0)

@@ -321,8 +321,9 @@ TEST_F(HostApiTest, HostInfoPathsAndRestart)
     info.StructSize = sizeof(info);
     ASSERT_EQ(host->GetHostInfo(&info), BP_OK);
     EXPECT_STREQ(host->Header.InterfaceId, "player.host");
-    EXPECT_EQ(host->Header.MinorVersion, 1);
-    EXPECT_GT(host->Header.StructSize, BP_HOST_INTERFACE_1_0_SIZE);
+    EXPECT_EQ(host->Header.MinorVersion, 0);
+    EXPECT_EQ(host->Header.StructSize, BP_HOST_INTERFACE_1_0_SIZE);
+    EXPECT_TRUE(BP_IFACE_HAS(host, BP_HostInterface, CompleteCleanup));
     EXPECT_NE(std::strstr(host->GetCapabilities(), "\"installationLock\":1"), nullptr);
     EXPECT_EQ(host->HasInstallationLock(), 0);
     EXPECT_STREQ(info.HostName, "BallancePlayer");

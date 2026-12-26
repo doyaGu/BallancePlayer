@@ -140,7 +140,7 @@ def main():
     build = args.build.resolve()
     runtime, os_name, arch = args.target.split("-")
     expected = dict(schemaVersion=1, hostId="player", version=version, runtime=runtime,
-                    os=os_name, arch=arch, hostApi=dict(major=1, minor=1),
+                    os=os_name, arch=arch, hostApi=dict(major=1, minor=0),
                     capabilities=dict(installationLock=1, startupBarrier=1, cleanup=1, normalExit=1))
     artifact = args.out.resolve() / f"BallancePlayer-{version}-{args.target}.zip"
     sidecar = artifact.with_suffix(".zip.sha256")

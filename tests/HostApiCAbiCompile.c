@@ -24,9 +24,8 @@ typedef char bp_check_disp_req_1_0[sizeof(BP_DisplayApplyRequest) >= BP_DISPLAY_
 typedef char bp_check_disp_res_1_0[sizeof(BP_DisplayApplyResult) >= BP_DISPLAY_APPLY_RESULT_1_0_SIZE ? 1 : -1];
 
 /* Freeze the v1.0 prefix independently of the macros in the SDK under test. */
-typedef char bp_check_host_prefix[BP_HOST_INTERFACE_1_0_SIZE == (sizeof(void *) == 8 ? 56 : 28) ? 1 : -1];
-typedef char bp_check_host_append[offsetof(BP_HostInterface, GetCapabilities) == BP_HOST_INTERFACE_1_0_SIZE ? 1 : -1];
-typedef char bp_check_host_cleanup[BP_HOST_INTERFACE_1_1_SIZE == (sizeof(void *) == 8 ? 88 : 44) ? 1 : -1];
+typedef char bp_check_capabilities_offset[offsetof(BP_HostInterface, GetCapabilities) == (sizeof(void *) == 8 ? 56 : 28) ? 1 : -1];
+typedef char bp_check_host_1_0[BP_HOST_INTERFACE_1_0_SIZE == (sizeof(void *) == 8 ? 88 : 44) ? 1 : -1];
 
 int bp_c_abi_smoke_use(const BP_HostInterface *host,
                        const BP_ConfigInterface *cfg,

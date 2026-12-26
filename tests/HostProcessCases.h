@@ -106,7 +106,7 @@ TEST_F(HostApiTest, DISABLED_Process)
                   BP_HOST_CAP_CONFIG | BP_HOST_CAP_DISPLAY);
         EXPECT_STREQ(config->Header.InterfaceId, "player.config");
         EXPECT_STREQ(display->Header.InterfaceId, "player.display");
-        for (auto header : {&config->Header, &display->Header})
+        for (auto header : {&host->Header, &config->Header, &display->Header})
         {
             EXPECT_EQ(header->MajorVersion, 1);
             EXPECT_EQ(header->MinorVersion, 0);
