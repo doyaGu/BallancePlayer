@@ -4,6 +4,7 @@
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_log.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -174,34 +175,76 @@ namespace gamedata
 #endif
     }
 
-    // Empty destination means remove. Enumerate children before modifying a directory.
-    static bool CopyOrRemoveTree(const XText &from, const XText &to = {})
+    enum class Operation { Copy, Check, Remove };
+
+    // Only a missing top-level item is optional. Never follow links during cleanup.
+    static bool WalkTree(Operation op, const XText &from, const XText &to = {}, bool *exists = nullptr)
     {
 #ifdef _WIN32
-        const DWORD attr = GetFileAttributesW(&Wide(from)[0]);
+        const auto path = Wide(from);
+        const DWORD attr = GetFileAttributesW(&path[0]);
         if (attr == INVALID_FILE_ATTRIBUTES)
-            return to.IsEmpty() && GetLastError() == ERROR_FILE_NOT_FOUND;
+        {
+            if (!exists || GetLastError() != ERROR_FILE_NOT_FOUND)
+                return SDL_SetError("Cannot inspect %s", from.CStr());
+            *exists = false;
+            return true;
+        }
         if (attr & FILE_ATTRIBUTE_REPARSE_POINT)
             return SDL_SetError("Linked entry: %s", from.CStr());
         const bool directory = (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        // Renaming a directory does not prove that its children can be retired.
+        if (op == Operation::Check)
+        {
+            if (!directory && (attr & FILE_ATTRIBUTE_READONLY))
+                return SDL_SetError("Read-only file: %s", from.CStr());
+            HANDLE h = CreateFileW(&path[0], DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h == INVALID_HANDLE_VALUE)
+                return SDL_SetError("Cannot replace %s", from.CStr());
+            CloseHandle(h);
+        }
 #else
         struct stat info;
-        if (lstat(from.CStr(), &info)) return to.IsEmpty() && errno == ENOENT;
+        if (lstat(from.CStr(), &info))
+        {
+            if (!exists || errno != ENOENT)
+                return SDL_SetError("Cannot inspect %s", from.CStr());
+            *exists = false;
+            return true;
+        }
         if (!S_ISDIR(info.st_mode) && !S_ISREG(info.st_mode))
             return SDL_SetError("Unsupported entry: %s", from.CStr());
         const bool directory = S_ISDIR(info.st_mode);
 #endif
+        if (exists) *exists = true;
         if (!directory)
-            return to.IsEmpty() ? SDL_RemovePath(from.CStr()) : SDL_CopyFile(from.CStr(), to.CStr());
+        {
+            if (op == Operation::Check) return true;
+            return op == Operation::Remove ? SDL_RemovePath(from.CStr()) : SDL_CopyFile(from.CStr(), to.CStr());
+        }
         XBuffer<XText> children;
         if (!SDL_EnumerateDirectory(from.CStr(), [](void *data, const char *, const char *name) {
                 static_cast<XBuffer<XText> *>(data)->PushBack(name);
                 return SDL_ENUM_CONTINUE;
             }, &children)) return false;
-        if (!to.IsEmpty() && !SDL_CreateDirectory(to.CStr())) return false;
+        if (op == Operation::Copy && !SDL_CreateDirectory(to.CStr())) return false;
         for (const auto &child : children)
-            if (!CopyOrRemoveTree(Join(from, child), to.IsEmpty() ? XText() : Join(to, child))) return false;
-        return !to.IsEmpty() || SDL_RemovePath(from.CStr());
+            if (!WalkTree(op, Join(from, child), op == Operation::Copy ? Join(to, child) : XText())) return false;
+        return op != Operation::Remove || SDL_RemovePath(from.CStr());
+    }
+
+    static bool MoveItem(const XText &from, const XText &to)
+    {
+#ifdef _WIN32
+        if (MoveFileW(&Wide(from)[0], &Wide(to)[0])) return true;
+        return SDL_SetError("Cannot move %s to %s (%lu)", from.CStr(), to.CStr(), GetLastError());
+#else
+        struct stat info;
+        if (!lstat(to.CStr(), &info) || errno != ENOENT)
+            return SDL_SetError("Destination unavailable: %s", to.CStr());
+        return SDL_RenamePath(from.CStr(), to.CStr());
+#endif
     }
 
     bool ImportGameData(const XText &sourceDir, const XText &gameDir, XText &error)
@@ -225,31 +268,67 @@ namespace gamedata
             error = XText("Cannot create import directory: ") + staging;
             return false;
         }
+        const XText backup = Join(staging, "previous");
+        struct Item
+        {
+            XText name;
+            bool backedUp = false;
+            bool installed = false;
+        };
+        Item items[kItemCount + 1];
+        int count = 0;
         auto fail = [&](const XText &item) {
             error = item + ": " + SDL_GetError();
-            CopyOrRemoveTree(staging);
+            bool restored = true;
+            for (int i = count - 1; i >= 0; --i)
+            {
+                const Item &entry = items[i];
+                const XText dest = Join(target, entry.name);
+                if (entry.installed && !MoveItem(dest, Join(staging, entry.name)))
+                    restored = false;
+                else if (entry.backedUp && !MoveItem(Join(backup, entry.name), dest))
+                    restored = false;
+            }
+            if (!restored || !WalkTree(Operation::Remove, staging))
+                error += XText(". Recovery files retained in ") + staging;
             return false;
         };
-        XBuffer<XText> items;
         for (int i = 0; i < kItemCount; ++i)
         {
-            const XText from = Join(source, kItems[i]);
-            if (!SDL_GetPathInfo(from.CStr(), nullptr)) continue;
-            if (!CopyOrRemoveTree(from, Join(staging, kItems[i]))) return fail(kItems[i]);
-            items.PushBack(kItems[i]);
+            bool exists;
+            if (!WalkTree(Operation::Copy, Join(source, kItems[i]), Join(staging, kItems[i]), &exists))
+                return fail(kItems[i]);
+            if (exists) items[count++].name = kItems[i];
         }
         const XText db = Join(staging, "Database.tdb");
         if (SDL_GetPathInfo(db.CStr(), nullptr))
         {
             if (!SDL_CopyFile(db.CStr(), (db + ".original").CStr())) return fail(db);
-            items.PushBack("Database.tdb.original");
+            items[count++].name = "Database.tdb.original";
         }
-        for (const auto &item : items)
+        if (!SDL_CreateDirectory(backup.CStr())) return fail(backup);
+        for (int i = 0; i < count; ++i)
         {
-            const XText dest = Join(target, item);
-            if (!CopyOrRemoveTree(dest) || !SDL_RenamePath(Join(staging, item).CStr(), dest.CStr()))
-                return fail(item);
+            Item &entry = items[i];
+            const XText dest = Join(target, entry.name);
+            bool exists;
+            if (!WalkTree(Operation::Check, dest, {}, &exists)) return fail(entry.name);
+            if (exists)
+            {
+                if (!MoveItem(dest, Join(backup, entry.name))) return fail(entry.name);
+                entry.backedUp = true;
+            }
+            if (!MoveItem(Join(staging, entry.name), dest)) return fail(entry.name);
+            entry.installed = true;
         }
-        return SDL_RemovePath(staging.CStr());
+        if (!HasGameData(target))
+        {
+            SDL_SetError("Missing or invalid base.cmo");
+            return fail("base.cmo");
+        }
+        // Publication is complete. A cleanup error must not trigger a partial rollback.
+        if (!WalkTree(Operation::Remove, staging))
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Cannot clean up %s: %s", staging.CStr(), SDL_GetError());
+        return true;
     }
 }
