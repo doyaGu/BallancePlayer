@@ -27,7 +27,7 @@ namespace
     }
 
     bool ApplyIntOption(CGameConfig &config, CmdlineParser &parser, const char *longopt, char shortopt,
-                        int CGameConfig::*member)
+                        int CGameConfig::*member, bool &applied)
     {
         CmdlineArg arg;
         long value = 0;
@@ -36,7 +36,8 @@ namespace
         if (!parser.Next(arg, longopt, shortopt, 1))
             return false;
 
-        if (arg.GetValue(0, value))
+        applied = arg.GetValue(0, value);
+        if (applied)
             config.*member = (int)value;
         return true;
     }
@@ -85,20 +86,34 @@ namespace playeroptions
 
     void ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser)
     {
+        ApplyConfigOptions(config, parser, NULL, 0);
+    }
+
+    void ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser, bool *overriddenFlags, size_t flagCount)
+    {
+        if (overriddenFlags)
+        {
+            for (size_t i = 0; i < flagCount; ++i)
+                overriddenFlags[i] = false;
+        }
+
         while (!parser.Done())
         {
-            bool matched = false;
-
+            bool applied;
 #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
             if (ApplyBoolOption(config, parser, cliLong, cliShort, &CGameConfig::member, cliValue)) \
-                matched = true; \
-            if (matched) \
-                continue;
+            { \
+                if (overriddenFlags && (size_t)CGameConfig::eField_##member < flagCount) \
+                    overriddenFlags[CGameConfig::eField_##member] = true; \
+                continue; \
+            }
 #define X_INT(sec,key,member,def,cliLong,cliShort) \
-            if (ApplyIntOption(config, parser, cliLong, cliShort, &CGameConfig::member)) \
-                matched = true; \
-            if (matched) \
-                continue;
+            if (ApplyIntOption(config, parser, cliLong, cliShort, &CGameConfig::member, applied)) \
+            { \
+                if (applied && overriddenFlags && (size_t)CGameConfig::eField_##member < flagCount) \
+                    overriddenFlags[CGameConfig::eField_##member] = true; \
+                continue; \
+            }
             GAMECONFIG_FIELDS
 #undef X_BOOL
 #undef X_INT
@@ -111,8 +126,52 @@ namespace playeroptions
 
     void ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser)
     {
+        ApplyRuntimeOptions(config, parser, NULL, 0);
+    }
+
+    void ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser, bool *overriddenFlags, size_t flagCount)
+    {
         ApplyPathOptions(config, parser);
-        ApplyConfigOptions(config, parser);
+        ApplyConfigOptions(config, parser, overriddenFlags, flagCount);
+    }
+
+    std::string BuildPathOnlyCommandLine(const char *originalCmdLine)
+    {
+        if (!originalCmdLine || originalCmdLine[0] == '\0')
+            return "";
+
+        CmdlineParser parser(originalCmdLine);
+        CmdlineArg arg;
+        std::string value;
+        std::string out;
+
+        // Player strips quotes literally. Only join leading dashes with =, since
+        // joined values use semicolons as separators and paths may contain them.
+        while (!parser.Done())
+        {
+#define X_PATH(category, defaultPath, cliLong, validateDir) \
+            if (parser.Next(arg, cliLong, '\0', 1)) \
+            { \
+                if (arg.GetValue(0, value)) \
+                { \
+                    if (!out.empty()) \
+                        out += " "; \
+                    out += cliLong; \
+                    out += (!value.empty() && value[0] == '-' && value.find(';') == std::string::npos) ? "=" : " "; \
+                    const bool quote = value.empty() || value.find_first_of(" \t\r\n\v\f") != std::string::npos; \
+                    if (quote) out += '"'; \
+                    out += value; \
+                    if (quote) out += '"'; \
+                } \
+                continue; \
+            }
+            GAMECONFIG_PATH_FIELDS
+#undef X_PATH
+
+            parser.Skip();
+        }
+
+        return out;
     }
 
     int GetConfigOptionCount()

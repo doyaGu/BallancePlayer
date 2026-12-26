@@ -27,7 +27,7 @@ private:
 class GameConfigTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        testDir = fs::temp_directory_path() / "gameconfig_test";
+        testDir = fs::temp_directory_path() / ("gameconfig_test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(testDir);
         testIniPath = testDir / "test_config.ini";
     }
@@ -573,7 +573,7 @@ FullScreen=1
 }
 
 TEST_F(GameConfigTest, FlatLayoutUsesExecutableDirectoryAsRootPath) {
-    fs::path testDir = fs::temp_directory_path() / "gameconfig_flat_root";
+    fs::path testDir = fs::temp_directory_path() / ("gameconfig_flat_root-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::path cmoFile = testDir / "base.cmo";
     fs::create_directories(testDir);
     std::ofstream(cmoFile.string()).close();
@@ -593,7 +593,7 @@ TEST_F(GameConfigTest, FlatLayoutUsesExecutableDirectoryAsRootPath) {
 }
 
 TEST_F(GameConfigTest, DefaultLayoutUsesParentDirectoryAsRootPath) {
-    fs::path testDir = fs::temp_directory_path() / "gameconfig_parent_root";
+    fs::path testDir = fs::temp_directory_path() / ("gameconfig_parent_root-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(testDir);
 
     {

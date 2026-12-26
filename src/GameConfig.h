@@ -78,6 +78,16 @@ enum LogMode
 class CGameConfig
 {
 public:
+    enum FieldIndex
+    {
+        #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) eField_##member,
+        #define X_INT(sec,key,member,def,cliLong,cliShort)  eField_##member,
+            GAMECONFIG_FIELDS
+        #undef X_BOOL
+        #undef X_INT
+        eFieldCount
+    };
+
     // Auto-generated data members from the master list
     #define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) bool member;
     #define X_INT(sec,key,member,def,cliLong,cliShort)  int  member;

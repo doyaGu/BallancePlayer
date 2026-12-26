@@ -9,7 +9,10 @@ namespace playeroptions
 {
     void ApplyPathOptions(CGameConfig &config, CmdlineParser &parser);
     void ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser);
+    void ApplyConfigOptions(CGameConfig &config, CmdlineParser &parser, bool *overriddenFlags, size_t flagCount);
     void ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser);
+    void ApplyRuntimeOptions(CGameConfig &config, CmdlineParser &parser, bool *overriddenFlags, size_t flagCount);
+    std::string BuildPathOnlyCommandLine(const char *originalCmdLine);
 
     int GetConfigOptionCount();
     int GetPathOptionCount();

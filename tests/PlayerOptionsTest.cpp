@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <chrono>
 
 #include "CmdlineParser.h"
 #include "GameConfig.h"
@@ -36,6 +37,25 @@ TEST(PlayerOptionsTest, DisablesLifeHudFixIndependently) {
     playeroptions::ApplyConfigOptions(config, parser);
     EXPECT_FALSE(config.fixLifeHud);
     EXPECT_TRUE(config.applyHotfix);
+}
+
+static std::string RestartPath(const char *args, PathCategory key) {
+    std::string rebuilt = playeroptions::BuildPathOnlyCommandLine(args);
+    CmdlineParser parser(rebuilt.c_str());
+    CGameConfig config;
+    playeroptions::ApplyPathOptions(config, parser);
+    return config.GetPath(key);
+}
+
+TEST(PlayerOptionsTest, RestartPreservesQuotedDirectoryWithTrailingSlash) {
+    EXPECT_EQ(RestartPath("--root-path \"D:\\My Game\\\" --fullscreen", eRootPath), "D:\\My Game\\");
+    EXPECT_EQ(RestartPath("--config \"D:\\A;B\\custom.ini\"", eConfigPath), "D:\\A;B\\custom.ini");
+}
+
+TEST(PlayerOptionsTest, RestartPreservesOptionLikeFilename) {
+    EXPECT_EQ(RestartPath("--config=-custom.ini --fullscreen", eConfigPath), "-custom.ini");
+    EXPECT_EQ(RestartPath("--config -2;custom.ini", eConfigPath), "-2;custom.ini");
+    EXPECT_EQ(RestartPath("--config=\"-my settings.ini\"", eConfigPath), "-my settings.ini");
 }
 
 TEST(PlayerOptionsTest, AppliesConfigOptionsFromLongAndShortOptions) {
@@ -107,7 +127,8 @@ TEST(PlayerOptionsTest, ConfigPathDoesNotStopFurtherPathScanning) {
 }
 
 TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_all_paths";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_all_paths-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::remove_all(testRoot);
     fs::create_directories(testRoot);
 
@@ -138,7 +159,8 @@ TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
 }
 
 TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirectories) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_missing_paths";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_missing_paths-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::remove_all(testRoot);
 
     const PathOptionCase directoryPathOptions[] = {
@@ -190,7 +212,8 @@ TEST(PlayerOptionsTest, CompositionPathDoesNotRecomputeRootDerivedPaths) {
 }
 
 TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_root";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(testRoot / "Plugins");
     fs::create_directories(testRoot / "RenderEngines");
     fs::create_directories(testRoot / "Managers");
@@ -224,8 +247,9 @@ TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
 }
 
 TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTruncation) {
-    std::string longName(220, 'r');
-    fs::path testRoot = fs::temp_directory_path() / longName;
+    const auto base = fs::temp_directory_path();
+    ASSERT_LT(base.string().size(), static_cast<size_t>(MAX_PATH - 8));
+    fs::path testRoot = base / std::string(MAX_PATH - 8 - base.string().size(), 'r');
     std::string rootString = testRoot.string();
     ASSERT_LT(rootString.size(), static_cast<size_t>(MAX_PATH));
 
@@ -241,8 +265,10 @@ TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTrunc
 }
 
 TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
-    fs::path testRoot = fs::temp_directory_path() / "playeroptions_root_explicit";
-    fs::path customPlugins = fs::temp_directory_path() / "playeroptions_custom_plugins";
+    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root_explicit-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path customPlugins = fs::temp_directory_path() / ("playeroptions_custom_plugins-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(testRoot / "RenderEngines");
     fs::create_directories(testRoot / "Managers");
     fs::create_directories(testRoot / "BuildingBlocks");

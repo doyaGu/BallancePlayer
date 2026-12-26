@@ -54,6 +54,9 @@ static void TestConfigPathDoesNotStopPathScan()
 
 int main()
 {
+    Check("VC6 quoted restart path",
+          playeroptions::BuildPathOnlyCommandLine("--width=800 --root-path \"C:\\My Game\"") ==
+          "--root-path \"C:\\My Game\"");
     TestConfigOptions();
     TestUnknownOptionsAreSkipped();
     TestConfigPathDoesNotStopPathScan();
