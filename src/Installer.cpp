@@ -15,7 +15,6 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <shellapi.h>
 #endif
 
 #include "GameData.h"
@@ -177,37 +176,14 @@ static void AttachParentConsole()
     freopen_s(&stream, "CONOUT$", "w", stdout);
     freopen_s(&stream, "CONOUT$", "w", stderr);
 }
-
-// argv holds the ANSI code page; the folder may need any character.
-static XText Utf8Argument(int index, char **)
-{
-    int count = 0;
-    LPWSTR *arguments = CommandLineToArgvW(GetCommandLineW(), &count);
-    XText result;
-    if (arguments && index < count)
-    {
-        const int size = WideCharToMultiByte(CP_UTF8, 0, arguments[index], -1, NULL, 0, NULL, NULL);
-        if (size > 1)
-        {
-            result.Resize(size - 1);
-            WideCharToMultiByte(CP_UTF8, 0, arguments[index], -1, &result[0], size, NULL, NULL);
-        }
-    }
-    LocalFree(arguments);
-    return result;
-}
-#else
-static XText Utf8Argument(int index, char **argv)
-{
-    return argv[index];
-}
 #endif
 
 int main(int argc, char **argv)
 {
-    SDL_SetMainReady();
 #if defined(_WIN32)
     AttachParentConsole();
+#else
+    SDL_SetMainReady();
 #endif
 
     if (argc > 1 && std::strcmp(argv[1], "--check") == 0)
@@ -232,7 +208,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "%s\n", failure);
             return 1;
         }
-        return InstallFromCommandLine(Utf8Argument(1, argv), gameDir);
+        return InstallFromCommandLine(argv[1], gameDir);
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO))

@@ -19,7 +19,9 @@ static void ShowErrorMessage(const char *text);
 
 int main(int argc, char **argv)
 {
+#ifndef _WIN32
     SDL_SetMainReady();
+#endif
 #ifdef __EMSCRIPTEN__
     setenv("BALLANCE_USER_CONFIG_HOME", "/user/settings", 1);
 #endif

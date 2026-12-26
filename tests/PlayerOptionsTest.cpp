@@ -129,6 +129,22 @@ TEST(PlayerOptionsTest, AppliesPathOptionsWithoutResettingFilePaths) {
     EXPECT_STREQ(config.GetPath(eConfigPath), "custom.ini");
 }
 
+TEST(PlayerOptionsTest, AppliesUtf8ArgvWithoutRecodingOrSplittingPaths) {
+    char program[] = "Player";
+    char configArg[] = "--config", logArg[] = "--log", rootArg[] = "--root-path";
+    char configPath[] = u8"\u8bbe\u7f6e \U0001f3ae.ini";
+    char logPath[] = u8"\u65e5\u5fd7 \U0001f3ae.log";
+    char rootPath[] = u8"Game \u6e38\u620f\U0001f3ae";
+    char *args[] = {program, rootArg, rootPath, logArg, logPath, configArg, configPath, nullptr};
+    CmdlineParser parser(7, args);
+    CGameConfig config;
+    playeroptions::ApplyPathOptions(config, parser);
+    EXPECT_STREQ(config.GetPath(eConfigPath), configPath);
+    EXPECT_STREQ(config.GetPath(eLogPath), logPath);
+    EXPECT_STREQ(config.GetPath(eRootPath), rootPath);
+    EXPECT_STREQ(config.GetPath(eSoundPath), utils::JoinPath(rootPath, "Sounds", true).CStr());
+}
+
 TEST(PlayerOptionsTest, ConfigPathDoesNotStopFurtherPathScanning) {
     CmdlineParser parser("--config custom.ini --log custom.log");
     CGameConfig config;

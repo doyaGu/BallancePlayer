@@ -1,5 +1,6 @@
 """Release-only test against the current CMake stage, never the user's dist directory."""
 import hashlib
+import os
 import re
 import shutil
 import stat
@@ -167,6 +168,34 @@ def check_installer(package):
             raise AssertionError("failed final validation left a partial installation")
 
 
+def check_player_arguments(package):
+    # Use the same engine pair as the packaging command. An invalid rasterizer
+    # exits after config initialization and before creating a window or starting CK.
+    runtime = next(Path(d) for d in os.get_exec_path() if d and (Path(d) / "CK2.dll").is_file())
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        root = base / "Game \u6e38\u620f\U0001f3ae"
+        package.extractall(root)
+        binary = root / "Bin"
+        for name in ("CK2.dll", "VxMath.dll"):
+            shutil.copyfile(runtime / name, binary / name)
+        ini = binary / "Player.ini"
+        ini.unlink()
+        cases = (None, "ascii.ini", "\u8bbe\u7f6e.ini", "\u8bbe\u7f6e \U0001f3ae.ini",
+                 base / "\u914d\u7f6e" / "custom.ini")
+        for path in cases:
+            expected = ini if path is None else binary / path
+            expected.parent.mkdir(exist_ok=True)
+            args = [binary / "Player.exe", "--root-path", root, "--log", root / "\u65e5\u5fd7.log"]
+            if path is not None:
+                args.extend(["--config", path])
+            proc = subprocess.run([*args, "--rasterizer", "invalid"], cwd=base,
+                                  capture_output=True, timeout=15)
+            if proc.returncode != 2 or not expected.is_file() or b"[Graphics]" not in expected.read_bytes():
+                raise AssertionError((path, proc.returncode, proc.stderr))
+            expected.unlink()
+
+
 def check(target, build):
     root = Path(__file__).resolve().parents[1]
     # Test fixtures can use the standard filesystem. Player and its SDK cannot.
@@ -185,6 +214,7 @@ def check(target, build):
         if target == "sdl-windows-x64":
             with zipfile.ZipFile(artifact) as package:
                 check_installer(package)
+                check_player_arguments(package)
         sidecar = artifact.with_suffix(".zip.sha256")
 
         def reject(reason):

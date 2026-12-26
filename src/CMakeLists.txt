@@ -173,11 +173,11 @@ set_target_properties(${PLAYER_NAME} PROPERTIES
         OUTPUT_NAME ${PLAYER_NAME}
 )
 
+# SDL_main obtains UTF-8 argv from the Windows command line for both executables.
 if (WIN32)
     set_target_properties(${PLAYER_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
-    if (MSVC)
-        target_link_options(${PLAYER_NAME} PRIVATE "/ENTRY:mainCRTStartup")
-    endif ()
+else ()
+    target_compile_definitions(${PLAYER_NAME} PRIVATE SDL_MAIN_HANDLED)
 endif ()
 
 set(_player_ck2_dep CK2)
@@ -192,7 +192,7 @@ if (BALLANCE_BUILD_STATIC)
 endif ()
 target_link_libraries(${PLAYER_NAME} PRIVATE ${_player_ck2_dep} ${_player_vxmath_dep})
 target_link_libraries(${PLAYER_NAME} PRIVATE SDL3::SDL3)
-target_compile_definitions(${PLAYER_NAME} PRIVATE SDL_MAIN_HANDLED BALLANCE_PLAYER_HOST_EXPORTS)
+target_compile_definitions(${PLAYER_NAME} PRIVATE BALLANCE_PLAYER_HOST_EXPORTS)
 target_include_directories(${PLAYER_NAME} PRIVATE "${PLAYER_INCLUDE_DIR}")
 set_target_properties(${PLAYER_NAME} PROPERTIES ENABLE_EXPORTS ON)
 
@@ -315,7 +315,6 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Player.ini"
 # next to Ballance.app.
 add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h Utf8Path.h)
 target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
-target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
 target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)
 target_include_directories(BallanceInstaller PRIVATE "$<TARGET_PROPERTY:${_player_vxmath_dep},INTERFACE_INCLUDE_DIRECTORIES>")
 # Bin/Installer next to Bin/Player.
@@ -325,12 +324,12 @@ if (WIN32)
     set_source_files_properties("${_installer_resource_file}" PROPERTIES
             COMPILE_DEFINITIONS "INSTALLER_ICON_PATH=\"${PLAYER_SOURCE_DIR}/Player.ico\"")
     target_sources(BallanceInstaller PRIVATE "${_installer_resource_file}")
-    target_link_libraries(BallanceInstaller PRIVATE shell32)
     set_target_properties(BallanceInstaller PROPERTIES WIN32_EXECUTABLE TRUE)
     if (MSVC)
         target_sources(BallanceInstaller PRIVATE Player.manifest)
-        target_link_options(BallanceInstaller PRIVATE "/ENTRY:mainCRTStartup")
     endif ()
+else ()
+    target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
 endif ()
 install(TARGETS BallanceInstaller
         RUNTIME DESTINATION Bin COMPONENT Runtime

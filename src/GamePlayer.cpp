@@ -10,7 +10,6 @@
 #include <string.h>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
 #include <SDL3/SDL_video.h>
 
 #ifdef BALLANCE_STATIC_MODULES
@@ -763,7 +762,6 @@ static CKERROR LogRedirect(CKUICallbackStruct &cbStruct, void *userData)
 
 bool CGamePlayer::InitWindow(bool glWindow)
 {
-    SDL_SetMainReady();
     ConfigureSdlVideoDriver();
 
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
