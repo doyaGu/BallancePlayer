@@ -142,6 +142,35 @@ TEST_F(GameDataTest, AppliesUserLayout) {
     EXPECT_EQ(fs::path(utils::WithoutTrailingPathSeparator(path.CStr()).CStr()), fs::path(resources.CStr()) / "BuildingBlocks");
 }
 
+TEST_F(GameDataTest, UnicodeImportAndSeedPreserveExistingFiles) {
+    const fs::path source = root / fs::u8path(u8"\u539f\u7248");
+    const fs::path dest = root / fs::u8path(u8"\u6e38\u620f");
+    MakeOriginalGame(source);
+    Write(source / "Textures" / fs::u8path(u8"\u96ea.bmp"), "snow");
+    Write(source / "Player.ini", "seed");
+    XText error;
+    ASSERT_TRUE(gamedata::ImportGameData(XPathText(source, true), XPathText(dest, true), error)) << error;
+    EXPECT_EQ(Read(dest / "Textures" / fs::u8path(u8"\u96ea.bmp")), "snow");
+    const fs::path config = dest / "Player.ini";
+    ASSERT_TRUE(userlayout::SeedConfig(XPathText(source, true).CStr(), XPathText(config, true).CStr()));
+    EXPECT_EQ(Read(config), "seed");
+    Write(config, "custom");
+    ASSERT_TRUE(userlayout::SeedConfig(XPathText(source, true).CStr(), XPathText(config, true).CStr()));
+    EXPECT_EQ(Read(config), "custom");
+}
+
+TEST_F(GameDataTest, ExistingImportIsNotDiscarded) {
+    const fs::path source = root / "Source";
+    const fs::path dest = root / "Game";
+    MakeOriginalGame(source);
+    Write(dest / ".ballance-import" / "unfinished", "keep");
+    Write(dest / "base.cmo", "original");
+    XText error;
+    EXPECT_FALSE(gamedata::ImportGameData(XPathText(source), XPathText(dest), error));
+    EXPECT_EQ(Read(dest / ".ballance-import" / "unfinished"), "keep");
+    EXPECT_EQ(Read(dest / "base.cmo"), "original");
+}
+
 TEST_F(GameDataTest, SeedsUserConfigOnce) {
     const fs::path resources = root / "Resources";
     const fs::path user = root / "User";
