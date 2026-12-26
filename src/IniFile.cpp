@@ -1,4 +1,5 @@
 #include "IniFile.h"
+#include "Utf8Path.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -259,7 +260,7 @@ bool IniFile::ParseFromFile(const char *filename)
     if (!filename || filename[0] == '\0')
         return false;
 
-    FILE *file = fopen(filename, "rb");
+    FILE *file = utf8path::Open(filename, "rb");
     if (!file)
         return false;
 
@@ -329,7 +330,7 @@ bool IniFile::WriteToFile(const char *filename) const
     if (!filename || filename[0] == '\0')
         return false;
 
-    FILE *file = fopen(filename, "wb");
+    FILE *file = utf8path::Open(filename, "wb");
     if (!file)
         return false;
 

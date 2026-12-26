@@ -1,14 +1,12 @@
 #include "GameData.h"
+#include "Utf8Path.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_process.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_log.h>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <errno.h>
 #endif
@@ -142,17 +140,9 @@ namespace gamedata
 
     // Check physical identity before staging. Never recurse through linked entries.
 #ifdef _WIN32
-    static XBuffer<wchar_t> Wide(const XText &path)
-    {
-        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.CStr(), -1, nullptr, 0);
-        XBuffer<wchar_t> result(count ? count : 1, 0);
-        if (count) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.CStr(), -1, &result[0], count);
-        return result;
-    }
-
     static bool Identify(const XText &dir, BY_HANDLE_FILE_INFORMATION &info)
     {
-        HANDLE h = CreateFileW(&Wide(dir)[0], 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        HANDLE h = CreateFileW(utf8path::Wide(dir.CStr()).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
         if (h == INVALID_HANDLE_VALUE) return false;
         const bool ok = GetFileInformationByHandle(h, &info) != 0;
@@ -181,8 +171,8 @@ namespace gamedata
     static bool WalkTree(Operation op, const XText &from, const XText &to = {}, bool *exists = nullptr)
     {
 #ifdef _WIN32
-        const auto path = Wide(from);
-        const DWORD attr = GetFileAttributesW(&path[0]);
+        const auto path = utf8path::Wide(from.CStr());
+        const DWORD attr = GetFileAttributesW(path.c_str());
         if (attr == INVALID_FILE_ATTRIBUTES)
         {
             if (!exists || GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -198,7 +188,7 @@ namespace gamedata
         {
             if (!directory && (attr & FILE_ATTRIBUTE_READONLY))
                 return SDL_SetError("Read-only file: %s", from.CStr());
-            HANDLE h = CreateFileW(&path[0], DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            HANDLE h = CreateFileW(path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
             if (h == INVALID_HANDLE_VALUE)
                 return SDL_SetError("Cannot replace %s", from.CStr());
@@ -237,7 +227,7 @@ namespace gamedata
     static bool MoveItem(const XText &from, const XText &to)
     {
 #ifdef _WIN32
-        if (MoveFileW(&Wide(from)[0], &Wide(to)[0])) return true;
+        if (MoveFileW(utf8path::Wide(from.CStr()).c_str(), utf8path::Wide(to.CStr()).c_str())) return true;
         return SDL_SetError("Cannot move %s to %s (%lu)", from.CStr(), to.CStr(), GetLastError());
 #else
         struct stat info;
@@ -259,7 +249,7 @@ namespace gamedata
         }
         // Never discard an existing import or data belonging to another process.
 #ifdef _WIN32
-        const bool created = CreateDirectoryW(&Wide(staging)[0], nullptr) != 0;
+        const bool created = CreateDirectoryW(utf8path::Wide(staging.CStr()).c_str(), nullptr) != 0;
 #else
         const bool created = mkdir(staging.CStr(), 0777) == 0;
 #endif

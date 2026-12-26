@@ -70,6 +70,7 @@ add_player_test(PlayerOptionsTest
 
 add_player_test(GameDataTest
         SOURCES GameDataTest.cpp
+        ${PLAYER_SOURCE_DIR}/Logger.cpp
         ${PLAYER_SOURCE_DIR}/GameData.cpp
         ${PLAYER_SOURCE_DIR}/UserLayout.cpp
         ${PLAYER_SOURCE_DIR}/GameConfig.cpp

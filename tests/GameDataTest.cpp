@@ -4,10 +4,13 @@
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+#include <tuple>
 
 
 #include "GameConfig.h"
 #include "GameData.h"
+#include "Logger.h"
 #include "UserLayout.h"
 #include "Utils.h"
 
@@ -47,6 +50,61 @@ protected:
 
     fs::path root;
 };
+
+class StartupPathTest : public GameDataTest, public ::testing::WithParamInterface<std::tuple<bool, const char *>> {};
+
+TEST_P(StartupPathTest, ResolvesGameAndPersistsConfigAndLog) {
+    const auto game = root / fs::u8path(std::get<1>(GetParam()));
+    const auto runtime = std::get<0>(GetParam()) ? game / "Bin" : game;
+    const auto ini = runtime / "Player.ini";
+    MakeOriginalGame(game);
+    Write(ini, "[Graphics]\nWidth = 1024\nHeight = 768\n");
+    ASSERT_TRUE(gamedata::HasGameData(XPathText(game, true)));
+    const auto previous = fs::current_path();
+    fs::current_path(runtime);
+    char absolute[4096];
+    const bool found = utils::GetAbsolutePath(absolute, sizeof(absolute), "Player.ini", false);
+    fs::current_path(previous);
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(fs::equivalent(fs::u8path(absolute), ini));
+
+    CGameConfig config;
+    config.SetRuntimeBasePath(XPathText(runtime, true).CStr());
+    ASSERT_TRUE(config.EnsureConfigPath());
+    XString resolved;
+    ASSERT_TRUE(config.ResolvePath(eRootPath, resolved, true));
+    EXPECT_TRUE(fs::equivalent(fs::u8path(resolved.CStr()), game));
+    EXPECT_TRUE(utils::DirectoryExists(resolved.CStr()));
+    const XString cmo = utils::ResolvePathAgainstBase(resolved.CStr(), config.GetPath(eCmoPath), false);
+    EXPECT_TRUE(utils::FileOrDirectoryExists(cmo.CStr()));
+    EXPECT_TRUE(utils::FileOrDirectoryExists(config.GetPath(eConfigPath)));
+    config.LoadFromIni();
+    EXPECT_EQ(config.width, 1024);
+
+    // A concurrent edit must be merged even when the path is outside the system code page.
+    Write(ini, "[Graphics]\nWidth = 1024\nHeight = 900\n");
+    fs::last_write_time(ini, fs::last_write_time(ini) + std::chrono::seconds(5));
+    config.width = 1280;
+    EXPECT_TRUE(config.SaveToIni());
+    CGameConfig check;
+    check.LoadFromIni(XPathText(ini, true).CStr());
+    EXPECT_EQ(check.width, 1280);
+    EXPECT_EQ(check.height, 900);
+
+    const auto log = runtime / "Player.log";
+    auto &logger = CLogger::Get();
+    logger.Open(XPathText(log, true).CStr());
+    logger.Info("first");
+    logger.Close();
+    logger.Open(XPathText(log, true).CStr(), false);
+    logger.Info("second");
+    logger.Close();
+    EXPECT_NE(Read(log).Find("first"), XText::NPos);
+    EXPECT_NE(Read(log).Find("second"), XText::NPos);
+}
+
+INSTANTIATE_TEST_SUITE_P(Layouts, StartupPathTest, ::testing::Combine(
+    ::testing::Bool(), ::testing::Values("Game", u8"\u6e38\u620f", u8"\u6e38\u620f\U0001f3ae")));
 
 TEST_F(GameDataTest, FindsMissingItems) {
     const fs::path source = root / "Ballance";

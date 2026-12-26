@@ -1,4 +1,5 @@
 #include "Utils.h"
+#include "Utf8Path.h"
 
 #include "IniFile.h"
 
@@ -12,7 +13,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
-#include <direct.h>
 
 #ifndef INVALID_FILE_ATTRIBUTES
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
@@ -59,30 +59,11 @@ namespace utils
 
     static XString GetCurrentPathString()
     {
-#if defined(_WIN32)
-        DWORD required = ::GetCurrentDirectoryA(0, NULL);
-        if (required == 0)
-            return XString();
-
-        char *buffer = new char[required];
-        DWORD written = ::GetCurrentDirectoryA(required, buffer);
-        if (written == 0 || written >= required)
-        {
-            delete[] buffer;
-            return XString();
-        }
-
-        XString result(buffer, (int)written);
-        delete[] buffer;
+        char *buffer = SDL_GetCurrentDirectory();
+        if (!buffer) return XString();
+        XString result = WithoutTrailingPathSeparator(buffer);
+        SDL_free(buffer);
         return result;
-#else
-        char *buffer = getcwd(NULL, 0);
-        if (!buffer)
-            return XString();
-        XString result(buffer);
-        free(buffer);
-        return result;
-#endif
     }
 
     bool GetMonitorRectForWindow(WIN_HANDLE window, CKRECT &outRect)
@@ -124,7 +105,7 @@ namespace utils
         if (!file || file[0] == '\0')
             return false;
 #if defined(_WIN32)
-        const DWORD attributes = ::GetFileAttributesA(file);
+        const DWORD attributes = ::GetFileAttributesW(utf8path::Wide(file).c_str());
         return attributes != INVALID_FILE_ATTRIBUTES;
 #else
         struct stat st;
@@ -137,7 +118,7 @@ namespace utils
         if (!dir || dir[0] == '\0')
             return false;
 #if defined(_WIN32)
-        const DWORD attributes = ::GetFileAttributesA(dir);
+        const DWORD attributes = ::GetFileAttributesW(utf8path::Wide(dir).c_str());
         return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 #else
         struct stat st;

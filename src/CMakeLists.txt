@@ -67,6 +67,7 @@ set(PLAYER_HEADERS
         GamePlayer.h
         GameConfig.h
         GameData.h
+        Utf8Path.h
         UserLayout.h
         PlayerOptions.h
         PlayerSdlShortcuts.h
@@ -312,7 +313,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Player.ini"
 # Ballance Installer copies the original game's data to where the player reads
 # it. It ships in Bin next to the player; on macOS it becomes an app of its own
 # next to Ballance.app.
-add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h)
+add_executable(BallanceInstaller Installer.cpp GameData.cpp GameData.h Utf8Path.h)
 target_compile_features(BallanceInstaller PRIVATE cxx_std_17)
 target_compile_definitions(BallanceInstaller PRIVATE SDL_MAIN_HANDLED)
 target_link_libraries(BallanceInstaller PRIVATE SDL3::SDL3)

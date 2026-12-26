@@ -1,4 +1,5 @@
 #include "GameConfig.h"
+#include "Utf8Path.h"
 
 #include "Utils.h"
 #include "VxWindowFunctions.h"
@@ -31,13 +32,11 @@ struct ConfigFileTime
 static bool GetLastWriteTime(const char *filename, ConfigFileTime &outTime)
 {
 #if defined(_WIN32)
-    WIN32_FIND_DATAA findData;
-    HANDLE handle = ::FindFirstFileA(filename, &findData);
-    if (handle == INVALID_HANDLE_VALUE)
+    WIN32_FILE_ATTRIBUTE_DATA findData;
+    if (!GetFileAttributesExW(utf8path::Wide(filename).c_str(), GetFileExInfoStandard, &findData))
         return false;
     outTime.low = findData.ftLastWriteTime.dwLowDateTime;
     outTime.high = findData.ftLastWriteTime.dwHighDateTime;
-    ::FindClose(handle);
     return true;
 #else
     struct stat st;

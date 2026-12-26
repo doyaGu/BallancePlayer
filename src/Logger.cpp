@@ -1,4 +1,5 @@
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <string.h>
 #include <time.h>
@@ -29,9 +30,9 @@ void CLogger::Open(const char *filename, bool overwrite, int level)
         return;
 
     if (overwrite)
-        m_File = fopen(filename, "w");
+        m_File = utf8path::Open(filename, "w");
     else
-        m_File = fopen(filename, "a");
+        m_File = utf8path::Open(filename, "a");
 }
 
 void CLogger::Close()
