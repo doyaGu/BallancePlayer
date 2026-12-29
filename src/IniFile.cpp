@@ -260,7 +260,7 @@ bool IniFile::ParseFromFile(const char *filename)
     if (!filename || filename[0] == '\0')
         return false;
 
-    FILE *file = utf8path::Open(filename, "rb");
+    FILE *file = OpenPlayerFile(filename, "rb");
     if (!file)
         return false;
 
@@ -330,7 +330,7 @@ bool IniFile::WriteToFile(const char *filename) const
     if (!filename || filename[0] == '\0')
         return false;
 
-    FILE *file = utf8path::Open(filename, "wb");
+    FILE *file = OpenPlayerFile(filename, "wb");
     if (!file)
         return false;
 

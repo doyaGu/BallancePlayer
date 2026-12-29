@@ -33,7 +33,7 @@ static bool GetLastWriteTime(const char *filename, ConfigFileTime &outTime)
 {
 #if defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA findData;
-    if (!GetFileAttributesExW(utf8path::Wide(filename).c_str(), GetFileExInfoStandard, &findData))
+    if (!GetFileAttributesExW(PlayerWidePath(filename).Data(), GetFileExInfoStandard, &findData))
         return false;
     outTime.low = findData.ftLastWriteTime.dwLowDateTime;
     outTime.high = findData.ftLastWriteTime.dwHighDateTime;

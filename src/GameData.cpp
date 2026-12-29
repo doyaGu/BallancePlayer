@@ -10,7 +10,6 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <stdlib.h>
-#include <string>
 #endif
 
 namespace gamedata
@@ -144,7 +143,7 @@ namespace gamedata
     XBuffer<XText> FindMissingItems(const XText &sourceDir)
     {
         XBuffer<XText> missing;
-        for (const auto &item : kItems)
+        for (const GameItem &item : kItems)
             if (!SDL_GetPathInfo(Join(sourceDir, item.name).CStr(), nullptr))
                 missing.PushBack(item.name);
         return missing;
@@ -152,7 +151,7 @@ namespace gamedata
 
     // Resolve aliases before comparing either root with the other's resource trees.
 #ifdef _WIN32
-    using PhysicalPath = std::wstring;
+    typedef XBuffer<wchar_t> PhysicalPath;
     struct Directory
     {
         PhysicalPath path;
@@ -161,20 +160,20 @@ namespace gamedata
 
     static bool Identify(const XText &dir, Directory &result)
     {
-        HANDLE h = CreateFileW(utf8path::Wide(dir.CStr()).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        HANDLE h = CreateFileW(PlayerWidePath(dir.CStr()).Data(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
         if (h == INVALID_HANDLE_VALUE) return false;
         const DWORD size = GetFinalPathNameByHandleW(h, nullptr, 0, VOLUME_NAME_NT);
-        result.path.resize(size);
-        const DWORD length = size ? GetFinalPathNameByHandleW(h, result.path.data(), size, VOLUME_NAME_NT) : 0;
+        result.path.Resize(size);
+        const DWORD length = size ? GetFinalPathNameByHandleW(h, result.path.Data(), size, VOLUME_NAME_NT) : 0;
         const bool ok = length && length < size && GetFileInformationByHandle(h, &result.info) &&
                         (result.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
         CloseHandle(h);
-        if (ok) result.path.resize(length);
+        if (ok) result.path.Resize(length);
         return ok;
     }
 #else
-    using PhysicalPath = std::string;
+    typedef XText PhysicalPath;
     struct Directory
     {
         PhysicalPath path;
@@ -194,20 +193,27 @@ namespace gamedata
 
     static bool InsideResources(const PhysicalPath &path, PhysicalPath root)
     {
-        if (root.back() != sep) root += sep;
-        for (const auto &item : kItems)
+#ifdef _WIN32
+        if (root[root.Size() - 1] != sep) root.PushBack(sep);
+#else
+        if (root.Back() != sep) root += sep;
+#endif
+        for (const GameItem &item : kItems)
         {
             if (!item.directory) continue;
 #ifdef _WIN32
-            const auto tree = root + utf8path::Wide(item.name);
-            const int n = static_cast<int>(tree.size());
-            if (path.size() < tree.size() || CompareStringOrdinal(path.data(), n, tree.data(), n, TRUE) != CSTR_EQUAL)
+            const PhysicalPath name = PlayerWidePath(item.name);
+            if (name.IsEmpty()) continue;
+            PhysicalPath tree = root;
+            tree.Append(name.begin(), name.end() - 1);
+            const int n = static_cast<int>(tree.Size());
+            if (path.Size() < tree.Size() || CompareStringOrdinal(path.Data(), n, tree.Data(), n, TRUE) != CSTR_EQUAL)
                 continue;
 #else
-            const auto tree = root + item.name;
-            if (path.compare(0, tree.size(), tree) != 0) continue;
+            const PhysicalPath tree = root + item.name;
+            if (path.Size() < tree.Size() || memcmp(path.Data(), tree.Data(), tree.Size()) != 0) continue;
 #endif
-            if (path.size() == tree.size() || path[tree.size()] == sep) return true;
+            if (path.Size() == tree.Size() || path[tree.Size()] == sep) return true;
         }
         return false;
     }
@@ -231,10 +237,10 @@ namespace gamedata
         if (!SDL_CopyFile(from.CStr(), to.CStr())) return false;
 #ifdef _WIN32
         // CopyFile can inherit read-only media attributes. Only touch our new copy.
-        const auto path = utf8path::Wide(to.CStr());
-        const DWORD attr = GetFileAttributesW(path.c_str());
+        const XBuffer<wchar_t> path = PlayerWidePath(to.CStr());
+        const DWORD attr = GetFileAttributesW(path.Data());
         if (attr == INVALID_FILE_ATTRIBUTES ||
-            ((attr & FILE_ATTRIBUTE_READONLY) && !SetFileAttributesW(path.c_str(), attr & ~FILE_ATTRIBUTE_READONLY)))
+            ((attr & FILE_ATTRIBUTE_READONLY) && !SetFileAttributesW(path.Data(), attr & ~FILE_ATTRIBUTE_READONLY)))
             return SDL_SetError("Cannot prepare staged file: %s", to.CStr());
 #endif
         return true;
@@ -243,12 +249,18 @@ namespace gamedata
     enum class Operation { Copy, Check, Remove };
 
     // Only a missing top-level item is optional. Never follow links during cleanup.
+    static SDL_EnumerationResult SDLCALL CollectChild(void *data, const char *, const char *name)
+    {
+        static_cast<XBuffer<XText> *>(data)->PushBack(name);
+        return SDL_ENUM_CONTINUE;
+    }
+
     static bool WalkTree(Operation op, const XText &from, const XText &to = {},
                          const GameItem *expected = nullptr, bool *exists = nullptr)
     {
 #ifdef _WIN32
-        const auto path = utf8path::Wide(from.CStr());
-        const DWORD attr = GetFileAttributesW(path.c_str());
+        const XBuffer<wchar_t> path = PlayerWidePath(from.CStr());
+        const DWORD attr = GetFileAttributesW(path.Data());
         if (attr == INVALID_FILE_ATTRIBUTES)
         {
             if (!exists || GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -280,7 +292,7 @@ namespace gamedata
         {
             if (!directory && (attr & FILE_ATTRIBUTE_READONLY))
                 return SDL_SetError("Read-only file: %s", from.CStr());
-            HANDLE h = CreateFileW(path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            HANDLE h = CreateFileW(path.Data(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
             if (h == INVALID_HANDLE_VALUE)
                 return SDL_SetError("Cannot replace %s", from.CStr());
@@ -294,12 +306,9 @@ namespace gamedata
             return op == Operation::Remove ? SDL_RemovePath(from.CStr()) : StageFile(from, to);
         }
         XBuffer<XText> children;
-        if (!SDL_EnumerateDirectory(from.CStr(), [](void *data, const char *, const char *name) {
-                static_cast<XBuffer<XText> *>(data)->PushBack(name);
-                return SDL_ENUM_CONTINUE;
-            }, &children)) return false;
+        if (!SDL_EnumerateDirectory(from.CStr(), CollectChild, &children)) return false;
         if (op == Operation::Copy && !SDL_CreateDirectory(to.CStr())) return false;
-        for (const auto &child : children)
+        for (const XText &child : children)
             if (!WalkTree(op, Join(from, child), op == Operation::Copy ? Join(to, child) : XText())) return false;
         return op != Operation::Remove || SDL_RemovePath(from.CStr());
     }
@@ -307,7 +316,7 @@ namespace gamedata
     static bool MoveItem(const XText &from, const XText &to)
     {
 #ifdef _WIN32
-        if (MoveFileW(utf8path::Wide(from.CStr()).c_str(), utf8path::Wide(to.CStr()).c_str())) return true;
+        if (MoveFileW(PlayerWidePath(from.CStr()).Data(), PlayerWidePath(to.CStr()).Data())) return true;
         return SDL_SetError("Cannot move %s to %s (%lu)", from.CStr(), to.CStr(), GetLastError());
 #else
         struct stat info;
@@ -315,6 +324,33 @@ namespace gamedata
             return SDL_SetError("Destination unavailable: %s", to.CStr());
         return SDL_RenamePath(from.CStr(), to.CStr());
 #endif
+    }
+
+    struct ImportItem
+    {
+        const GameItem *spec;
+        bool backedUp;
+        bool installed;
+    };
+
+    static bool RollbackImport(const ImportItem *items, int count, const XText &target, const XText &staging,
+                               const XText &item, XText &error)
+    {
+        const XText backup = Join(staging, "previous");
+        error = item + ": " + SDL_GetError();
+        bool restored = true;
+        for (int i = count - 1; i >= 0; --i)
+        {
+            const ImportItem &entry = items[i];
+            const XText dest = Join(target, entry.spec->name);
+            if (entry.installed && !MoveItem(dest, Join(staging, entry.spec->name)))
+                restored = false;
+            else if (entry.backedUp && !MoveItem(Join(backup, entry.spec->name), dest))
+                restored = false;
+        }
+        if (!restored || !WalkTree(Operation::Remove, staging))
+            error += XText(". Recovery files retained in ") + staging;
+        return false;
     }
 
     bool ImportGameData(const XText &sourceDir, const XText &gameDir, XText &error)
@@ -329,7 +365,7 @@ namespace gamedata
         }
         // Never discard an existing import or data belonging to another process.
 #ifdef _WIN32
-        const bool created = CreateDirectoryW(utf8path::Wide(staging.CStr()).c_str(), nullptr) != 0;
+        const bool created = CreateDirectoryW(PlayerWidePath(staging.CStr()).Data(), nullptr) != 0;
 #else
         const bool created = mkdir(staging.CStr(), 0777) == 0;
 #endif
@@ -339,62 +375,40 @@ namespace gamedata
             return false;
         }
         const XText backup = Join(staging, "previous");
-        struct Item
-        {
-            const GameItem *spec;
-            bool backedUp = false;
-            bool installed = false;
-        };
-        Item items[kItemCount + 1];
+        ImportItem items[kItemCount + 1] = {};
         int count = 0;
-        auto fail = [&](const XText &item) {
-            error = item + ": " + SDL_GetError();
-            bool restored = true;
-            for (int i = count - 1; i >= 0; --i)
-            {
-                const Item &entry = items[i];
-                const XText dest = Join(target, entry.spec->name);
-                if (entry.installed && !MoveItem(dest, Join(staging, entry.spec->name)))
-                    restored = false;
-                else if (entry.backedUp && !MoveItem(Join(backup, entry.spec->name), dest))
-                    restored = false;
-            }
-            if (!restored || !WalkTree(Operation::Remove, staging))
-                error += XText(". Recovery files retained in ") + staging;
-            return false;
-        };
-        for (const auto &item : kItems)
+        for (const GameItem &item : kItems)
         {
             bool exists;
             if (!WalkTree(Operation::Copy, Join(source, item.name), Join(staging, item.name), &item, &exists))
-                return fail(item.name);
+                return RollbackImport(items, count, target, staging, item.name, error);
             if (exists) items[count++].spec = &item;
         }
         const XText db = Join(staging, "Database.tdb");
         if (SDL_GetPathInfo(db.CStr(), nullptr))
         {
-            if (!StageFile(db, Join(staging, kOriginal.name))) return fail(db);
+            if (!StageFile(db, Join(staging, kOriginal.name))) return RollbackImport(items, count, target, staging, db, error);
             items[count++].spec = &kOriginal;
         }
-        if (!SDL_CreateDirectory(backup.CStr())) return fail(backup);
+        if (!SDL_CreateDirectory(backup.CStr())) return RollbackImport(items, count, target, staging, backup, error);
         for (int i = 0; i < count; ++i)
         {
-            Item &entry = items[i];
+            ImportItem &entry = items[i];
             const XText dest = Join(target, entry.spec->name);
             bool exists;
-            if (!WalkTree(Operation::Check, dest, {}, entry.spec, &exists)) return fail(entry.spec->name);
+            if (!WalkTree(Operation::Check, dest, {}, entry.spec, &exists)) return RollbackImport(items, count, target, staging, entry.spec->name, error);
             if (exists)
             {
-                if (!MoveItem(dest, Join(backup, entry.spec->name))) return fail(entry.spec->name);
+                if (!MoveItem(dest, Join(backup, entry.spec->name))) return RollbackImport(items, count, target, staging, entry.spec->name, error);
                 entry.backedUp = true;
             }
-            if (!MoveItem(Join(staging, entry.spec->name), dest)) return fail(entry.spec->name);
+            if (!MoveItem(Join(staging, entry.spec->name), dest)) return RollbackImport(items, count, target, staging, entry.spec->name, error);
             entry.installed = true;
         }
         if (!HasGameData(target))
         {
             SDL_SetError("Missing or invalid base.cmo");
-            return fail("base.cmo");
+            return RollbackImport(items, count, target, staging, "base.cmo", error);
         }
         // Publication is complete. A cleanup error must not trigger a partial rollback.
         if (!WalkTree(Operation::Remove, staging))

@@ -105,7 +105,7 @@ namespace utils
         if (!file || file[0] == '\0')
             return false;
 #if defined(_WIN32)
-        const DWORD attributes = ::GetFileAttributesW(utf8path::Wide(file).c_str());
+        const DWORD attributes = ::GetFileAttributesW(PlayerWidePath(file).Data());
         return attributes != INVALID_FILE_ATTRIBUTES;
 #else
         struct stat st;
@@ -118,7 +118,7 @@ namespace utils
         if (!dir || dir[0] == '\0')
             return false;
 #if defined(_WIN32)
-        const DWORD attributes = ::GetFileAttributesW(utf8path::Wide(dir).c_str());
+        const DWORD attributes = ::GetFileAttributesW(PlayerWidePath(dir).Data());
         return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 #else
         struct stat st;

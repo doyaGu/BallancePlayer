@@ -30,9 +30,9 @@ void CLogger::Open(const char *filename, bool overwrite, int level)
         return;
 
     if (overwrite)
-        m_File = utf8path::Open(filename, "w");
+        m_File = OpenPlayerFile(filename, "w");
     else
-        m_File = utf8path::Open(filename, "a");
+        m_File = OpenPlayerFile(filename, "a");
 }
 
 void CLogger::Close()
