@@ -153,6 +153,12 @@ def main():
         fixture = build / "tests"
         if runtime == "sdl":
             fixture /= "HostApiTest"
+        cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+        if re.search(r"^CMAKE_CONFIGURATION_TYPES:", cache, re.MULTILINE):
+            fixture /= "Release"
+        else:
+            require(re.search(r"^CMAKE_BUILD_TYPE:.*=Release$", cache, re.MULTILINE),
+                    "a Release build is required")
         engine = resolve_runtime(args.runtime_dir)
         files = {"Bin/" + name: stage / "Bin" / name
                  for name in ("Player.exe", *TARGETS[args.target][1])}
@@ -168,7 +174,7 @@ def main():
                     package.write(source, name)
         verify_zip(candidate, files, args.target, expected, work / "extracted")
         actual = verify_runtime(args.target, work / "extracted/Bin", engine,
-                                fixture / "Release/HostApiTest.exe", work)
+                                fixture / "HostApiTest.exe", work)
         require(same_descriptor(actual, expected), "HostApiTest returned incompatible capabilities")
         if not args.verify_only:
             digest = work / sidecar.name
