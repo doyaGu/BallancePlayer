@@ -204,6 +204,12 @@ If you have any bugs or requests, please open an issue in this repository: [Ball
 
 ## ChangeLog
 
+### v0.3.10 (2026-12-28)
+
+**Bug Fixes**
+
+- Fixed the life bar shifting when gaining or losing a life. The fix is enabled by default when `ApplyHotfix` is on. Set `FixLifeHud=0` in `Player.ini` or use `--disable-life-hud-fix` to turn it off.
+
 ### v0.3.9 (2026-09-24)
 
 **New Features**

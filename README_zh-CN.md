@@ -205,6 +205,12 @@ Player.exe [OPTIONS]
 
 ## 更新日志
 
+### v0.3.10（2026-12-28）
+
+**问题修复**
+
+- 修复增加或失去生命时生命条位置偏移的问题。启用 `ApplyHotfix` 时默认生效，可在 `Player.ini` 中设置 `FixLifeHud=0` 或使用 `--disable-life-hud-fix` 关闭。
+
 ### v0.3.9（2026-09-24）
 
 **新功能**
