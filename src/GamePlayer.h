@@ -5,7 +5,6 @@
 
 #include "GameConfig.h"
 #include "HostApi.h"
-#include <memory>
 #include "XString.h"
 
 struct SDL_Window;
@@ -138,7 +137,7 @@ private:
     bool m_AltEnterShortcutDown;
     bool m_AltF4ShortcutDown;
     class HostRuntimeAdapter;
-    std::unique_ptr<HostRuntimeAdapter> m_HostRuntime;
+    HostRuntimeAdapter *m_HostRuntime;
     PlayerHostService m_HostService;
     bool m_CliOverrides[CGameConfig::eFieldCount] = {};
     CGameConfig m_Config;

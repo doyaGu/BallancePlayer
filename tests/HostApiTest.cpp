@@ -1,299 +1,345 @@
-#include "WindowSize.h"
-#include <chrono>
-#include <gtest/gtest.h>
-#include <SDL3/SDL.h>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <string>
-#include <thread>
-#include <vector>
-
-
 #include "HostApi.h"
+#include "CKAll.h"
+#include "CmdlineParser.h"
+#include "PlayerOptions.h"
+#include "WindowSize.h"
+#include "XPathText.h"
 #include "InstallerFixture.h"
 
+#include <SDL3/SDL.h>
+#include <gtest/gtest.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
 
-namespace fs = std::filesystem;
+typedef std::filesystem::path HostTestPath;
 
-namespace
+static HostTestPath HostTempDirectory(const char *prefix)
 {
-    class MockHostRuntime : public IPlayerHostRuntime
+    char name[80];
+    SDL_snprintf(name, sizeof(name), "%s%llu", prefix, (unsigned long long)SDL_GetTicksNS());
+    return std::filesystem::temp_directory_path() / name;
+}
+
+class HostTestWindow
+{
+public:
+    explicit HostTestWindow(SDL_Window *window) : m_Window(window) {}
+    ~HostTestWindow() { SDL_DestroyWindow(m_Window); }
+    SDL_Window *Get() const { return m_Window; }
+
+private:
+    HostTestWindow(const HostTestWindow &);
+    HostTestWindow &operator=(const HostTestWindow &);
+    SDL_Window *m_Window;
+};
+
+class MockHostRuntime : public IPlayerHostRuntime
+{
+public:
+    struct MockDriver
     {
-    public:
-        struct MockDriver
-        {
-            std::string name;
-            std::string desc;
-            unsigned int flags = 1;
-            std::vector<PlayerDisplayModeEntry> modes;
+        XText name;
+        XText desc;
+        unsigned int flags = 1;
+        XBuffer<PlayerDisplayModeEntry> modes;
+    };
+
+    MockHostRuntime()
+    {
+        MockDriver d0;
+        d0.name = "Primary Display Driver";
+        d0.desc = "Direct3D HAL";
+        d0.modes = {
+            { 0, 640, 480, 8, 60 },
+            { 1, 640, 480, 16, 60 },
+            { 2, 640, 480, 32, 60 },
+            { 3, 640, 480, 32, 75 },
+            { 4, 1920, 1080, 32, 60 },
+            { 5, 1920, 1080, 32, 144 },
         };
+        drivers.PushBack(d0);
 
-        MockHostRuntime()
-        {
-            MockDriver d0;
-            d0.name = "Primary Display Driver";
-            d0.desc = "Direct3D HAL";
-            d0.modes = {
-                { 0, 640, 480, 8, 60 },
-                { 1, 640, 480, 16, 60 },
-                { 2, 640, 480, 32, 60 },
-                { 3, 640, 480, 32, 75 },
-                { 4, 1920, 1080, 32, 60 },
-                { 5, 1920, 1080, 32, 144 },
-            };
-            drivers.push_back(d0);
+        MockDriver d1;
+        d1.name = "Secondary GPU";
+        d1.desc = "Direct3D HAL 2";
+        d1.modes = {
+            { 0, 1280, 720, 32, 60 },
+            { 1, 1920, 1080, 32, 120 },
+        };
+        drivers.PushBack(d1);
 
-            MockDriver d1;
-            d1.name = "Secondary GPU";
-            d1.desc = "Direct3D HAL 2";
-            d1.modes = {
-                { 0, 1280, 720, 32, 60 },
-                { 1, 1920, 1080, 32, 120 },
-            };
-            drivers.push_back(d1);
-
-            runtimeConfig.driver = 0;
-            runtimeConfig.width = 640;
-            runtimeConfig.height = 480;
-            runtimeConfig.bpp = 32;
-            runtimeConfig.screenMode = 3;
-            persistentConfig = runtimeConfig;
-        }
-
-        CGameConfig &GetRuntimeConfig() override { return runtimeConfig; }
-        const CGameConfig &GetRuntimeConfig() const override { return runtimeConfig; }
-        CGameConfig &GetPersistentConfig() override { return persistentConfig; }
-        const CGameConfig &GetPersistentConfig() const override { return persistentConfig; }
-
-        void *GetMainWindowHandle() const override { return reinterpret_cast<void *>(static_cast<uintptr_t>(0x1234)); }
-        void *GetRenderWindowHandle() const override { return reinterpret_cast<void *>(static_cast<uintptr_t>(0x5678)); }
-        bool IsRenderFullscreen() const override { return renderFullscreen; }
-        bool IsWindowFocused() const override { return windowFocused; }
-        bool IsModalDialogOpen() const override { return modalDialogOpen; }
-        bool IsRestartSupported() const override { return restartSupported; }
-        bool IsRestartScheduled() const override { return restartScheduled; }
-        std::string GetExecutablePath() const override { return executablePath; }
-
-        int GetDriverCount() const override { return static_cast<int>(drivers.size()); }
-
-        bool GetDriverInfo(int driverIndex, std::string &outName, std::string &outDesc,
-                           int &outRawModeCount, unsigned int &outFlags) const override
-        {
-            if (driverIndex < 0 || driverIndex >= static_cast<int>(drivers.size()))
-                return false;
-            outName = drivers[driverIndex].name;
-            outDesc = drivers[driverIndex].desc;
-            outRawModeCount = static_cast<int>(drivers[driverIndex].modes.size());
-            outFlags = drivers[driverIndex].flags;
-            return true;
-        }
-
-        bool GetRawDisplayModes(int driverIndex, std::vector<PlayerDisplayModeEntry> &outModes) const override
-        {
-            if (driverIndex < 0 || driverIndex >= static_cast<int>(drivers.size()))
-                return false;
-            outModes = drivers[driverIndex].modes;
-            return true;
-        }
-
-        int desktopWidth = 1920;
-        int desktopHeight = 1080;
-
-        bool GetDesktopSize(int &width, int &height) const override
-        {
-            width = desktopWidth;
-            height = desktopHeight;
-            return true;
-        }
-
-        bool GetFullscreenSize(int &width, int &height) const override
-        {
-            return ReadBorderlessSize(window, width, height);
-        }
-
-        void ApplyVerbose(bool verbose) override
-        {
-            ++verboseApplyCount;
-            lastVerbose = verbose;
-        }
-
-        void ApplyClipCursor(bool enabled) override
-        {
-            ++clipCursorApplyCount;
-            lastClipCursor = enabled;
-        }
-
-        void ApplyWindowedStyle() override
-        {
-            ++windowStyleApplyCount;
-        }
-
-        bool ApplyWindowPosition(int x, int y, bool center, int &outActualX, int &outActualY) override
-        {
-            ++windowPosApplyCount;
-            lastPosCenter = center;
-            if (center || x == BP_WINDOW_COORD_AUTO || y == BP_WINDOW_COORD_AUTO)
-            {
-                outActualX = 640;
-                outActualY = 300;
-            }
-            else
-            {
-                outActualX = x;
-                outActualY = y;
-            }
-            return true;
-        }
-
-        bool ApplyDisplayTransition(int driver, const PlayerDisplayModeEntry *mode,
-                                    bool changeFullscreen, bool targetFullscreen,
-                                    std::string &outError) override
-        {
-            ++displayTransitionCount;
-            depthAtDispatch = runtimeConfig.bpp;
-            if (duringTransition)
-            {
-                auto callback = std::move(duringTransition);
-                callback();
-            }
-            if (failNextDisplayTransition)
-            {
-                failNextDisplayTransition = false;
-                outError = "Simulated display device failure";
-                return false;
-            }
-            if (mode && mode->nativeModeIndex >= 0 && driver >= 0 && driver < static_cast<int>(drivers.size()))
-            {
-                for (const auto &m : drivers[driver].modes)
-                {
-                    if (m.nativeModeIndex == mode->nativeModeIndex)
-                    {
-                        runtimeConfig.driver = driver;
-                        runtimeConfig.screenMode = mode->nativeModeIndex;
-                        runtimeConfig.width = mode->width;
-                        runtimeConfig.height = mode->height;
-                        runtimeConfig.bpp = mode->bpp;
-                        if (window && !ApplyWindowSize(window, mode->width, mode->height,
-                                                       runtimeConfig.width, runtimeConfig.height))
-                            return false;
-                        break;
-                    }
-                }
-            }
-            if (changeFullscreen)
-            {
-                if (useBorderlessWindow && !ApplyBorderlessFullscreen(window, targetFullscreen))
-                {
-                    outError = SDL_GetError();
-                    return false;
-                }
-                runtimeConfig.fullscreen = targetFullscreen;
-                renderFullscreen = targetFullscreen;
-            }
-            return true;
-        }
-
-        bool ScheduleRestart(bp_uint32_t restartFlags) override
-        {
-            restartScheduled = true;
-            lastRestartFlags = restartFlags;
-            return true;
-        }
-
-        SDL_Window *window = nullptr;
-        bool useBorderlessWindow = false;
-        CGameConfig runtimeConfig;
-        CGameConfig persistentConfig;
-        std::vector<MockDriver> drivers;
-        bool renderFullscreen = false;
-        bool windowFocused = true;
-        bool modalDialogOpen = false;
-        bool restartSupported = false;
-        bool restartScheduled = false;
-        bool failNextDisplayTransition = false;
-        bp_uint32_t lastRestartFlags = 0;
-        std::string executablePath = "C:\\Ballance\\Bin\\Player.exe";
-
-        int verboseApplyCount = 0;
-        bool lastVerbose = false;
-        int clipCursorApplyCount = 0;
-        bool lastClipCursor = false;
-        int windowStyleApplyCount = 0;
-        int windowPosApplyCount = 0;
-        bool lastPosCenter = false;
-        std::function<void()> duringTransition;
-        int displayTransitionCount = 0;
-        int depthAtDispatch = 0;
-    };
-
-    BP_SettingValue MakeBool(bool v)
-    {
-        BP_SettingValue val{};
-        val.Type = BP_VALUE_BOOL;
-        val.Data.BoolValue = v ? 1 : 0;
-        return val;
+        runtimeConfig.driver = 0;
+        runtimeConfig.width = 640;
+        runtimeConfig.height = 480;
+        runtimeConfig.bpp = 32;
+        runtimeConfig.screenMode = 3;
+        persistentConfig = runtimeConfig;
     }
 
-    BP_SettingValue MakeInt(int v)
+    CGameConfig &GetRuntimeConfig() override { return runtimeConfig; }
+    const CGameConfig &GetRuntimeConfig() const override { return runtimeConfig; }
+    CGameConfig &GetPersistentConfig() override { return persistentConfig; }
+    const CGameConfig &GetPersistentConfig() const override { return persistentConfig; }
+
+    void *GetMainWindowHandle() const override { return reinterpret_cast<void *>(static_cast<uintptr_t>(0x1234)); }
+    void *GetRenderWindowHandle() const override { return reinterpret_cast<void *>(static_cast<uintptr_t>(0x5678)); }
+    bool IsRenderFullscreen() const override { return renderFullscreen; }
+    bool IsWindowFocused() const override { return windowFocused; }
+    bool IsModalDialogOpen() const override { return modalDialogOpen; }
+    bool IsRestartSupported() const override { return restartSupported; }
+    bool IsRestartScheduled() const override { return restartScheduled; }
+    XText GetExecutablePath() const override { return executablePath; }
+
+    int GetDriverCount() const override { return static_cast<int>(drivers.Size()); }
+
+    bool GetDriverInfo(int driverIndex, XText &outName, XText &outDesc,
+                       int &outRawModeCount, unsigned int &outFlags) const override
     {
-        BP_SettingValue val{};
-        val.Type = BP_VALUE_INT;
-        val.Data.IntValue = v;
-        return val;
+        if (driverIndex < 0 || driverIndex >= static_cast<int>(drivers.Size()))
+            return false;
+        outName = drivers[driverIndex].name;
+        outDesc = drivers[driverIndex].desc;
+        outRawModeCount = static_cast<int>(drivers[driverIndex].modes.Size());
+        outFlags = drivers[driverIndex].flags;
+        return true;
     }
 
-    class HostApiTest : public ::testing::Test
+    bool GetRawDisplayModes(int driverIndex, XBuffer<PlayerDisplayModeEntry> &outModes) const override
     {
-    protected:
-        void SetUp() override
+        if (driverIndex < 0 || driverIndex >= static_cast<int>(drivers.Size()))
+            return false;
+        outModes = drivers[driverIndex].modes;
+        return true;
+    }
+
+    int desktopWidth = 1920;
+    int desktopHeight = 1080;
+
+    bool GetDesktopSize(int &width, int &height) const override
+    {
+        width = desktopWidth;
+        height = desktopHeight;
+        return true;
+    }
+
+    bool GetFullscreenSize(int &width, int &height) const override
+    {
+        return ReadBorderlessSize(window, width, height);
+    }
+
+    void ApplyVerbose(bool verbose) override
+    {
+        ++verboseApplyCount;
+        lastVerbose = verbose;
+    }
+
+    void ApplyClipCursor(bool enabled) override
+    {
+        ++clipCursorApplyCount;
+        lastClipCursor = enabled;
+    }
+
+    void ApplyWindowedStyle() override
+    {
+        ++windowStyleApplyCount;
+    }
+
+    bool ApplyWindowPosition(int x, int y, bool center, int &outActualX, int &outActualY) override
+    {
+        ++windowPosApplyCount;
+        lastPosCenter = center;
+        if (center || x == BP_WINDOW_COORD_AUTO || y == BP_WINDOW_COORD_AUTO)
         {
-            ASSERT_TRUE(SDL_Init(0));
-            EXPECT_TRUE(fs::is_regular_file(fs::u8path(PlayerHost::ExecutablePath())));
-            tempDir = fs::temp_directory_path() / ("bp_host_api_test_" + std::to_string(SDL_GetTicksNS()) + "_" +
-                                                   std::to_string(reinterpret_cast<uintptr_t>(this)));
-            fs::create_directories(tempDir);
-            iniPath = (tempDir / "Player.ini").string();
-            PlayerHost::Active().paths[BP_PATH_CONFIG] = iniPath;
-            runtime.runtimeConfig.SetPath(eConfigPath, iniPath.c_str());
-            runtime.persistentConfig.SetPath(eConfigPath, iniPath.c_str());
-            ASSERT_TRUE(runtime.persistentConfig.SaveToIni());
-            runtime.runtimeConfig.LoadFromIni();
-            runtime.persistentConfig.LoadFromIni();
-
-            service.Attach(&runtime, nullptr, 0);
-            service.RegisterActive();
-
-            const void *rawHost = nullptr;
-            const void *rawConfig = nullptr;
-            const void *rawDisplay = nullptr;
-            ASSERT_EQ(BP_GetHostInterface(BP_HOST_INTERFACE_ID, BP_HOST_INTERFACE_MAJOR, &rawHost), BP_OK);
-            ASSERT_EQ(BP_GetHostInterface(BP_CONFIG_INTERFACE_ID, BP_CONFIG_INTERFACE_MAJOR, &rawConfig), BP_OK);
-            ASSERT_EQ(BP_GetHostInterface(BP_DISPLAY_INTERFACE_ID, BP_DISPLAY_INTERFACE_MAJOR, &rawDisplay), BP_OK);
-            host = static_cast<const BP_HostInterface *>(rawHost);
-            config = static_cast<const BP_ConfigInterface *>(rawConfig);
-            display = static_cast<const BP_DisplayInterface *>(rawDisplay);
+            outActualX = 640;
+            outActualY = 300;
         }
-
-        void TearDown() override
+        else
         {
-            service.UnregisterActive();
-            PlayerHost::Active().Clear();
-            SDL_Quit();
-            std::error_code ec;
-            fs::remove_all(tempDir, ec);
+            outActualX = x;
+            outActualY = y;
         }
+        return true;
+    }
 
-        fs::path tempDir;
-        std::string iniPath;
-        MockHostRuntime runtime;
-        PlayerHostService service;
-        const BP_HostInterface *host = nullptr;
-        const BP_ConfigInterface *config = nullptr;
-        const BP_DisplayInterface *display = nullptr;
-    };
-} // namespace
+    bool ApplyDisplayTransition(int driver, const PlayerDisplayModeEntry *mode,
+                                bool changeFullscreen, bool targetFullscreen,
+                                XText &outError) override
+    {
+        ++displayTransitionCount;
+        depthAtDispatch = runtimeConfig.bpp;
+        if (duringTransition)
+        {
+            const BP_DisplayInterface *display = duringTransition;
+            duringTransition = NULL;
+            BP_DisplayApplyRequest request{};
+            request.StructSize = sizeof(request);
+            request.FieldMask = BP_DISPLAY_FIELD_FULLSCREEN;
+            request.FullScreen = 0;
+            EXPECT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
+        }
+        if (failNextDisplayTransition)
+        {
+            failNextDisplayTransition = false;
+            outError = "Simulated display device failure";
+            return false;
+        }
+        if (mode && mode->nativeModeIndex >= 0 && driver >= 0 && driver < static_cast<int>(drivers.Size()))
+        {
+            for (const PlayerDisplayModeEntry &m : drivers[driver].modes)
+            {
+                if (m.nativeModeIndex == mode->nativeModeIndex)
+                {
+                    runtimeConfig.driver = driver;
+                    runtimeConfig.screenMode = mode->nativeModeIndex;
+                    runtimeConfig.width = mode->width;
+                    runtimeConfig.height = mode->height;
+                    runtimeConfig.bpp = mode->bpp;
+                    if (window && !ApplyWindowSize(window, mode->width, mode->height,
+                                                   runtimeConfig.width, runtimeConfig.height))
+                        return false;
+                    break;
+                }
+            }
+        }
+        if (changeFullscreen)
+        {
+            if (useBorderlessWindow && !ApplyBorderlessFullscreen(window, targetFullscreen))
+            {
+                outError = SDL_GetError();
+                return false;
+            }
+            runtimeConfig.fullscreen = targetFullscreen;
+            renderFullscreen = targetFullscreen;
+        }
+        return true;
+    }
+
+    bool ScheduleRestart(bp_uint32_t restartFlags) override
+    {
+        restartScheduled = true;
+        lastRestartFlags = restartFlags;
+        return true;
+    }
+
+    SDL_Window *window = nullptr;
+    bool useBorderlessWindow = false;
+    CGameConfig runtimeConfig;
+    CGameConfig persistentConfig;
+    XBuffer<MockDriver> drivers;
+    bool renderFullscreen = false;
+    bool windowFocused = true;
+    bool modalDialogOpen = false;
+    bool restartSupported = false;
+    bool restartScheduled = false;
+    bool failNextDisplayTransition = false;
+    bp_uint32_t lastRestartFlags = 0;
+    XText executablePath = "C:\\Ballance\\Bin\\Player.exe";
+
+    int verboseApplyCount = 0;
+    bool lastVerbose = false;
+    int clipCursorApplyCount = 0;
+    bool lastClipCursor = false;
+    int windowStyleApplyCount = 0;
+    int windowPosApplyCount = 0;
+    bool lastPosCenter = false;
+    const BP_DisplayInterface *duringTransition = NULL;
+    int displayTransitionCount = 0;
+    int depthAtDispatch = 0;
+};
+
+BP_SettingValue MakeBool(bool v)
+{
+    BP_SettingValue val{};
+    val.Type = BP_VALUE_BOOL;
+    val.Data.BoolValue = v ? 1 : 0;
+    return val;
+}
+
+BP_SettingValue MakeInt(int v)
+{
+    BP_SettingValue val{};
+    val.Type = BP_VALUE_INT;
+    val.Data.IntValue = v;
+    return val;
+}
+
+class HostApiTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(SDL_Init(0));
+        EXPECT_TRUE(std::filesystem::is_regular_file(std::filesystem::u8path(PlayerHostSession::ExecutablePath().CStr())));
+        tempDir = HostTempDirectory("bp_host_api_test_");
+        std::filesystem::create_directories(tempDir);
+        iniPath = XPathText(tempDir / "Player.ini");
+        PlayerHostSession::Active().paths[BP_PATH_CONFIG] = iniPath;
+        runtime.runtimeConfig.SetPath(eConfigPath, iniPath.CStr());
+        runtime.persistentConfig.SetPath(eConfigPath, iniPath.CStr());
+        ASSERT_TRUE(runtime.persistentConfig.SaveToIni());
+        runtime.runtimeConfig.LoadFromIni();
+        runtime.persistentConfig.LoadFromIni();
+
+        service.Attach(&runtime, nullptr, 0);
+        service.RegisterActive();
+
+        const void *rawHost = nullptr;
+        const void *rawConfig = nullptr;
+        const void *rawDisplay = nullptr;
+        ASSERT_EQ(BP_GetHostInterface(BP_HOST_INTERFACE_ID, BP_HOST_INTERFACE_MAJOR, &rawHost), BP_OK);
+        ASSERT_EQ(BP_GetHostInterface(BP_CONFIG_INTERFACE_ID, BP_CONFIG_INTERFACE_MAJOR, &rawConfig), BP_OK);
+        ASSERT_EQ(BP_GetHostInterface(BP_DISPLAY_INTERFACE_ID, BP_DISPLAY_INTERFACE_MAJOR, &rawDisplay), BP_OK);
+        host = static_cast<const BP_HostInterface *>(rawHost);
+        config = static_cast<const BP_ConfigInterface *>(rawConfig);
+        display = static_cast<const BP_DisplayInterface *>(rawDisplay);
+    }
+
+    void TearDown() override
+    {
+        service.UnregisterActive();
+        PlayerHostSession::Active().Clear();
+        SDL_Quit();
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
+    }
+
+    std::filesystem::path tempDir;
+    XText iniPath;
+    MockHostRuntime runtime;
+    PlayerHostService service;
+    const BP_HostInterface *host = nullptr;
+    const BP_ConfigInterface *config = nullptr;
+    const BP_DisplayInterface *display = nullptr;
+};
+
+static int SDLCALL QueryHostOnWorker(void *)
+{
+    const void *iface = NULL;
+    return BP_GetHostInterface(BP_HOST_INTERFACE_ID, 1, &iface);
+}
+
+static int CurrentMode(const BP_DisplayInterface *display, int driver, BP_DisplayModeFilter filter)
+{
+    bp_uint32_t count = 0;
+    EXPECT_EQ(display->GetDisplayModeCount(driver, filter, &count), BP_OK);
+    int current = -1;
+    for (bp_uint32_t i = 0; i < count; ++i)
+    {
+        BP_DisplayModeInfo mode{};
+        mode.StructSize = sizeof(mode);
+        EXPECT_EQ(display->GetDisplayModeInfo(driver, i, filter, &mode), BP_OK);
+        if (mode.Flags & BP_DISPLAY_MODE_CURRENT)
+        {
+            EXPECT_EQ(current, -1);
+            current = mode.NativeModeIndex;
+        }
+    }
+    return current;
+}
 
 TEST_F(HostApiTest, EntryPointValidationAndThreadCheck)
 {
@@ -303,12 +349,10 @@ TEST_F(HostApiTest, EntryPointValidationAndThreadCheck)
     EXPECT_EQ(BP_GetHostInterface("unknown.iface", 1, &iface), BP_ERROR_NOT_FOUND);
     EXPECT_EQ(BP_GetHostInterface(BP_HOST_INTERFACE_ID, 99, &iface), BP_ERROR_VERSION_MISMATCH);
 
-    bp_int32_t bgResult = BP_OK;
-    std::thread worker([&]() {
-        const void *bgIface = nullptr;
-        bgResult = BP_GetHostInterface(BP_HOST_INTERFACE_ID, 1, &bgIface);
-    });
-    worker.join();
+    int bgResult = BP_OK;
+    SDL_Thread *worker = SDL_CreateThread(QueryHostOnWorker, "QueryHost", NULL);
+    ASSERT_TRUE(worker != NULL);
+    SDL_WaitThread(worker, &bgResult);
     EXPECT_EQ(bgResult, BP_ERROR_WRONG_THREAD);
 
     service.UnregisterActive();
@@ -335,17 +379,17 @@ TEST_F(HostApiTest, HostInfoPathsAndRestart)
     size_t reqLen = 0;
     EXPECT_EQ(host->GetPath(BP_PATH_CONFIG, nullptr, 10, &reqLen), BP_ERROR_INVALID_ARGUMENT);
     ASSERT_EQ(host->GetPath(BP_PATH_CONFIG, nullptr, 0, &reqLen), BP_OK);
-    EXPECT_EQ(reqLen, iniPath.size());
+    EXPECT_EQ(reqLen, iniPath.Size());
 
     char tiny[4] = {};
     size_t reportedLen = 0;
     EXPECT_EQ(host->GetPath(BP_PATH_CONFIG, tiny, sizeof(tiny), &reportedLen), BP_ERROR_BUFFER_TOO_SMALL);
-    EXPECT_EQ(reportedLen, iniPath.size());
+    EXPECT_EQ(reportedLen, iniPath.Size());
     EXPECT_EQ(tiny[3], '\0');
 
-    std::vector<char> fullBuf(reqLen + 1, '\0');
-    ASSERT_EQ(host->GetPath(BP_PATH_CONFIG, fullBuf.data(), fullBuf.size(), &reportedLen), BP_OK);
-    EXPECT_EQ(std::string(fullBuf.data()), iniPath);
+    XBuffer<char> fullBuf(reqLen + 1, '\0');
+    ASSERT_EQ(host->GetPath(BP_PATH_CONFIG, fullBuf.Data(), fullBuf.Size(), &reportedLen), BP_OK);
+    EXPECT_EQ(XText(fullBuf.Data()), iniPath);
 
     BP_RestartRequest req{};
     req.StructSize = sizeof(req);
@@ -471,7 +515,7 @@ TEST_F(HostApiTest, ShutdownModePersistsWithoutDeferredActions)
     EXPECT_EQ(res.DeferredCount, 0u);
 
     CGameConfig verify;
-    verify.LoadFromIni(iniPath.c_str());
+    verify.LoadFromIni(iniPath.CStr());
     EXPECT_TRUE(verify.borderless);
 }
 
@@ -588,83 +632,108 @@ TEST_F(HostApiTest, ResetDefaultsFallsBackWhen640x480Missing)
 
 TEST(Installation, LocationAndPhysicalLockContinuity)
 {
-    auto base = fs::temp_directory_path()/("bp-lock-"+std::to_string(SDL_GetTicksNS()));
-    fs::create_directories(base/"a");
-    fs::create_directories(base/"b");
-    auto component=base/"shared/plugins";
+    const HostTestPath base = HostTempDirectory("bp-lock-");
+    std::filesystem::create_directories(base / "a");
+    std::filesystem::create_directories(base / "b");
+    HostTestPath component = base / "shared/plugins";
     {
-        PlayerInstall::Use read;
-        read.Acquire((base/"a").string().c_str(), {component.string()});
+        PlayerInstallation read;
+        read.Acquire(XPathText((base / "a")).CStr(), {XPathText(component)});
         ASSERT_TRUE(read);
-        ASSERT_FALSE(InstallerFixture::TryUse({component,base/"b"},true));
-        ASSERT_FALSE(fs::exists(component));
-        ASSERT_TRUE(InstallerFixture::TryUse({base/"b"},true));
+        ASSERT_FALSE(InstallerFixture::TryUse({component, base / "b"}, true));
+        ASSERT_FALSE(std::filesystem::exists(component));
+        ASSERT_TRUE(InstallerFixture::TryUse({base / "b"}, true));
     }
-    fs::path marker;
+    std::filesystem::path marker;
     {
-        auto install=InstallerFixture::TryUse({component,base/"a"},true);
+        InstallerFixture::Use install = InstallerFixture::TryUse({component, base / "a"}, true);
         ASSERT_TRUE(install);
-        ASSERT_TRUE(fs::is_directory(component));
-        PlayerInstall::Use blocked;
-        blocked.Acquire((base/"b").string().c_str(), {(component/".").string()});
+        ASSERT_TRUE(std::filesystem::is_directory(component));
+        PlayerInstallation blocked;
+        blocked.Acquire(XPathText((base / "b")).CStr(), {XPathText((component / "."))});
         EXPECT_FALSE(blocked);
-        marker=install.markers.back();
-        std::ofstream(marker)<<"unfinished";
+        marker = install.markers[install.markers.Size() - 1];
+        std::ofstream(marker) << "unfinished";
     }
-    PlayerInstall::Use interrupted;
-    EXPECT_THROW(interrupted.Acquire((base/"a").string().c_str(), {component.string()}), std::runtime_error);
-    ASSERT_TRUE(InstallerFixture::TryUse({component,base/"a"},true,true));
-    fs::remove_all(base);
+    PlayerInstallation interrupted;
+    EXPECT_THROW(interrupted.Acquire(XPathText((base / "a")).CStr(), {XPathText(component)}), std::runtime_error);
+    ASSERT_TRUE(InstallerFixture::TryUse({component, base / "a"}, true, true));
+    std::filesystem::remove_all(base);
 }
 
 TEST(Installation, Utf8ComponentsShareTheInstallerLease)
 {
-    const auto base = fs::temp_directory_path() / ("player-utf8-" +
-                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    const auto root = base / fs::u8path(u8"player-\u8def\u5f84-\U0001f3ae");
-    const auto component = root / fs::u8path(u8"\u6a21\u5757") / "Shared";
-    fs::create_directories(component);
-    PlayerInstall::Use reader;
-    const auto rootBytes = root.u8string();
-    const auto componentBytes = component.u8string();
-    reader.Acquire(std::string(rootBytes.begin(), rootBytes.end()).c_str(),
-                   {std::string(componentBytes.begin(), componentBytes.end())}, true);
+    const HostTestPath base = HostTempDirectory("player-utf8-");
+    const HostTestPath root = base / std::filesystem::u8path(u8"player-\u8def\u5f84-\U0001f3ae");
+    const HostTestPath component = root / std::filesystem::u8path(u8"\u6a21\u5757") / "Shared";
+    std::filesystem::create_directories(component);
+    PlayerInstallation reader;
+    reader.Acquire(XPathText(root, true).CStr(), {XPathText(component, true)}, true);
     ASSERT_TRUE(reader);
-    EXPECT_EQ(fs::u8path(reader.gameRoot), fs::canonical(root));
+    EXPECT_EQ(std::filesystem::u8path(reader.gameRoot.CStr()), std::filesystem::canonical(root));
     EXPECT_FALSE(InstallerFixture::TryUse({component}, true));
     reader.Release();
     EXPECT_TRUE(InstallerFixture::TryUse({component}, true));
-    fs::remove_all(base);
+    std::filesystem::remove_all(base);
 }
 
-TEST_F(HostApiTest, Lifecycle) {
+static bp_int32_t BP_CDECL WaitOneStep(void *data)
+{
+    return ++*static_cast<int *>(data) == 1 ? BP_ERROR_BUSY : BP_OK;
+}
+
+static void BP_CDECL ExitDuringCleanup(void *data)
+{
+    ++*static_cast<int *>(data);
+    PlayerLifecycleExit();
+}
+
+TEST_F(HostApiTest, Lifecycle)
+{
     ASSERT_TRUE(BP_IFACE_HAS(host, BP_HostInterface, CompleteCleanup));
-    auto &use = PlayerHost::Active().installation;
-    auto dir = std::filesystem::temp_directory_path() / ("player-p3-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    PlayerInstallation &use = PlayerHostSession::Active().installation;
+    const HostTestPath dir = HostTempDirectory("player-p3-");
     std::filesystem::create_directory(dir);
-    use.Acquire(dir.string().c_str(), {});
+    use.Acquire(XPathText(dir).CStr(), {});
     ASSERT_TRUE(bool(use));
     int phase = 0;
-    auto step = +[](void *d)->bp_int32_t {return ++*static_cast<int*>(d)==1?BP_ERROR_BUSY:BP_OK;};
-    auto exit = +[](void *d){++*static_cast<int*>(d);PlayerLifecycle::Exit();};
-    ASSERT_EQ(host->RegisterCleanup(&phase,step,exit),BP_OK);
-    EXPECT_EQ(host->RegisterCleanup(&phase,step,exit),BP_ERROR_BUSY);
-    EXPECT_FALSE(PlayerLifecycle::Ready());
-    EXPECT_TRUE(PlayerLifecycle::Ready());
-    PlayerLifecycle::Exit();PlayerLifecycle::Exit();
-    EXPECT_EQ(phase,3);
-    EXPECT_EQ(host->CompleteCleanup(nullptr),BP_ERROR_INVALID_ARGUMENT);
-    EXPECT_EQ(host->CompleteCleanup(&phase),BP_OK);
-    PlayerLifecycle::ReleaseInstallation(use);
-    EXPECT_TRUE(bool(InstallerFixture::TryUse({dir},true)));
+    ASSERT_EQ(host->RegisterCleanup(&phase, WaitOneStep, ExitDuringCleanup), BP_OK);
+    EXPECT_EQ(host->RegisterCleanup(&phase, WaitOneStep, ExitDuringCleanup), BP_ERROR_BUSY);
+    EXPECT_FALSE(PlayerLifecycleReady());
+    EXPECT_TRUE(PlayerLifecycleReady());
+    PlayerLifecycleExit();
+    PlayerLifecycleExit();
+    EXPECT_EQ(phase, 3);
+    EXPECT_EQ(host->CompleteCleanup(nullptr), BP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(host->CompleteCleanup(&phase), BP_OK);
+    PlayerLifecycleReleaseInstallation(use);
+    EXPECT_TRUE(bool(InstallerFixture::TryUse({dir}, true)));
     std::filesystem::remove_all(dir);
 }
 
-static PlayerInstall::Use &TestInstallation() { return PlayerHost::Active().installation; }
-#include "HostProcessCases.h"
-#include "HostPersistenceCases.h"
+static PlayerInstallation &TestInstallation()
+{
+    return PlayerHostSession::Active().installation;
+}
 
-#include "CKAll.h"
+struct StartupStep
+{
+    int &remaining;
+    bool &slow;
+
+    static bp_int32_t BP_CDECL Run(void *data)
+    {
+        StartupStep &step = *static_cast<StartupStep *>(data);
+        if (step.slow)
+        {
+            step.slow = false;
+            SDL_Delay(250);
+        }
+        return step.remaining-- > 0 ? BP_ERROR_BUSY : BP_OK;
+    }
+
+    static void BP_CDECL Notify(void *) {}
+};
 
 TEST_F(HostApiTest, StartupAndResetExcludeBarrierWaitFromFirstGameFrame)
 {
@@ -675,62 +744,53 @@ TEST_F(HostApiTest, StartupAndResetExcludeBarrierWaitFromFirstGameFrame)
         ~Engine() { if (ctx) CKCloseContext(ctx); CKShutdown(); }
     } engine;
     ASSERT_EQ(CKCreateContext(&engine.ctx, nullptr, 0, CK_CONFIG_DISABLEDINPUT | CK_CONFIG_DISABLEDSOUND), CK_OK);
-    auto ctx = engine.ctx;
-    auto level = static_cast<CKLevel *>(ctx->CreateObject(CKCID_LEVEL));
+    CKContext *ctx = engine.ctx;
+    CKLevel *level = static_cast<CKLevel *>(ctx->CreateObject(CKCID_LEVEL));
     ASSERT_NE(level, nullptr);
     ctx->SetCurrentLevel(level);
-    auto clock = ctx->GetTimeManager();
-    auto &lease = TestInstallation();
-    lease.Acquire(tempDir.string().c_str(), {});
+    CKTimeManager *clock = ctx->GetTimeManager();
+    PlayerInstallation &lease = TestInstallation();
+    lease.Acquire(XPathText(tempDir).CStr(), {});
     ASSERT_TRUE(lease);
     int remaining = 0;
     bool slow = false;
-    struct Step { int &remaining; bool &slow; } startup{remaining, slow};
-    auto step = +[](void *p) -> bp_int32_t {
-        auto &s = *static_cast<Step *>(p);
-        if (s.slow)
-        {
-            s.slow = false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        }
-        return s.remaining-- > 0 ? BP_ERROR_BUSY : BP_OK;
-    };
-    ASSERT_EQ(host->RegisterCleanup(&startup, step, +[](void *) {}), BP_OK);
+    StartupStep startup = {remaining, slow};
+    ASSERT_EQ(host->RegisterCleanup(&startup, StartupStep::Run, StartupStep::Notify), BP_OK);
     for (int delay : {0, 250, 500, 1000})
     {
         SCOPED_TRACE(delay);
-        PlayerLifecycle::ResetForStartup(ctx);
+        PlayerLifecycleResetForStartup(ctx);
         EXPECT_EQ(ctx->Play(), CK_OK);
         slow = delay == 250; // First callback completes without BUSY after Reset.
         remaining = delay > 250 ? 5 : 0;
-        while (!PlayerLifecycle::Ready(clock))
+        while (!PlayerLifecycleReady(clock))
         {
             EXPECT_FLOAT_EQ(clock->GetAbsoluteTime(), 0.0f);
             clock->ResetChronos(TRUE, TRUE);
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay / 5));
+            SDL_Delay(delay / 5);
         }
         clock->ResetChronos(FALSE, TRUE);
         EXPECT_EQ(ctx->Process(), CK_OK);
         EXPECT_LT(clock->GetLastDeltaTimeFree(), 100.0f);
         EXPECT_LT(clock->GetAbsoluteTime(), 100.0f);
         // Subsequent normal polls must not reset the clock every frame.
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        EXPECT_TRUE(PlayerLifecycle::Ready(clock));
+        SDL_Delay(25);
+        EXPECT_TRUE(PlayerLifecycleReady(clock));
         EXPECT_EQ(ctx->Process(), CK_OK);
         EXPECT_GE(clock->GetLastDeltaTimeFree(), 15.0f);
         ctx->Pause();
         remaining = 1;
-        EXPECT_FALSE(PlayerLifecycle::Ready(clock));
-        EXPECT_TRUE(PlayerLifecycle::Ready(clock));
+        EXPECT_FALSE(PlayerLifecycleReady(clock));
+        EXPECT_TRUE(PlayerLifecycleReady(clock));
         EXPECT_TRUE(clock->IsPaused());
     }
     EXPECT_EQ(host->CompleteCleanup(&startup), BP_OK);
-    PlayerLifecycle::ReleaseInstallation(lease);
+    PlayerLifecycleReleaseInstallation(lease);
 }
 
 TEST_F(HostApiTest, DriverSelectorRoundTripsWhenNativeOrderDiffers)
 {
-    auto &map = service.Drivers();
+    DriverMap &map = service.Drivers();
     map.Add(0, "opengl", true);
     map.Add(1, "sdlgpu", false);
     runtime.persistentConfig.rasterizer.Clear();
@@ -759,7 +819,7 @@ TEST_F(HostApiTest, DriverSelectorRoundTripsWhenNativeOrderDiffers)
     request.Edits = &edit;
     ASSERT_EQ(config->ApplyEdits(&request, nullptr), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.driver, 1);
     EXPECT_STREQ(disk.rasterizer.CStr(), "opengl");
     EXPECT_EQ(map.Resolve(disk, -1), 0);
@@ -772,7 +832,7 @@ TEST_F(HostApiTest, DriverSelectorRoundTripsWhenNativeOrderDiffers)
     change.Height = 1080;
     change.Bpp = 32;
     ASSERT_EQ(display->ApplyDisplay(&change, nullptr), BP_OK);
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.driver, 0);
     EXPECT_STREQ(disk.rasterizer.CStr(), "sdlgpu");
     EXPECT_EQ(map.Resolve(disk, -1), 1);
@@ -821,11 +881,9 @@ TEST(DriverSelection, ExplicitSelectorsAreOverridesEvenWhenValuesMatch)
 TEST_F(HostApiTest, CustomWindowUsesLogicalSizeAndResyncsRevisions)
 {
     ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_VIDEO)) << SDL_GetError();
-    auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
-        SDL_CreateWindow("Host size test", 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE),
-        SDL_DestroyWindow);
-    ASSERT_TRUE(window) << SDL_GetError();
-    runtime.window = window.get();
+    HostTestWindow window(SDL_CreateWindow("Host size test", 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE));
+    ASSERT_TRUE(window.Get()) << SDL_GetError();
+    runtime.window = window.Get();
     runtime.runtimeConfig.widescreen = runtime.persistentConfig.widescreen = true;
     runtime.runtimeConfig.screenMode = 4;
     BP_DisplayApplyRequest edit{};
@@ -841,7 +899,7 @@ TEST_F(HostApiTest, CustomWindowUsesLogicalSizeAndResyncsRevisions)
     EXPECT_TRUE(result.Deferred);
     service.DrainPendingActions();
     int width, height;
-    ASSERT_TRUE(SDL_GetWindowSize(window.get(), &width, &height));
+    ASSERT_TRUE(SDL_GetWindowSize(window.Get(), &width, &height));
     EXPECT_EQ(width, 813);
     EXPECT_EQ(height, 507);
     BP_DisplayState state{};
@@ -853,14 +911,14 @@ TEST_F(HostApiTest, CustomWindowUsesLogicalSizeAndResyncsRevisions)
     EXPECT_EQ(state.NativeScreenMode, 5);
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), -1);
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ), -1);
-    const auto old = state.Revision;
+    const bp_uint64_t old = state.Revision;
     BP_ConfigRevisions revisions{};
     revisions.StructSize = sizeof(revisions);
     ASSERT_EQ(config->GetRevisions(&revisions), BP_OK);
-    auto before = revisions.ValueRevision;
-    ASSERT_TRUE(SDL_SetWindowSize(window.get(), 901, 531));
-    ASSERT_TRUE(SDL_SyncWindow(window.get()));
-    ASSERT_TRUE(SDL_GetWindowSize(window.get(), &width, &height));
+    bp_uint64_t before = revisions.ValueRevision;
+    ASSERT_TRUE(SDL_SetWindowSize(window.Get(), 901, 531));
+    ASSERT_TRUE(SDL_SyncWindow(window.Get()));
+    ASSERT_TRUE(SDL_GetWindowSize(window.Get(), &width, &height));
     service.WindowResized(width, height);
     service.WindowResized(width, height);
     ASSERT_EQ(display->GetState(&state), BP_OK);
@@ -892,7 +950,7 @@ TEST_F(HostApiTest, SplitChangesCannotInvalidateCustomWindowOnDisk)
     BP_DisplayState state{};
     state.StructSize = sizeof(state);
     ASSERT_EQ(display->GetState(&state), BP_OK);
-    const auto revision = state.Revision;
+    const bp_uint64_t revision = state.Revision;
     mode.FullScreen = 1;
     mode.FieldMask |= BP_DISPLAY_FIELD_FULLSCREEN;
     EXPECT_EQ(display->ApplyDisplay(&mode, nullptr), BP_ERROR_OUT_OF_RANGE);
@@ -917,7 +975,7 @@ TEST_F(HostApiTest, SplitChangesCannotInvalidateCustomWindowOnDisk)
     EXPECT_EQ(state.Revision, revision);
     EXPECT_FALSE(state.TransitionPending);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.width, 813);
     EXPECT_FALSE(disk.fullscreen);
     EXPECT_TRUE(disk.widescreen);
@@ -1027,7 +1085,7 @@ TEST_F(HostApiTest, UserFullscreenPreservesCustomWindowAcrossSaveAndRestart)
 
     ASSERT_EQ(config->Save(), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_FALSE(disk.fullscreen);
     EXPECT_EQ(disk.width, 813);
     EXPECT_EQ(disk.height, 507);
@@ -1139,7 +1197,7 @@ TEST_F(HostApiTest, ResizeWhileUnfocusedRevalidatesPendingFullscreen)
     state.StructSize = sizeof(state);
     ASSERT_EQ(display->GetState(&state), BP_OK);
     EXPECT_EQ(state.LastApplyStatus, BP_ERROR_OUT_OF_RANGE);
-    EXPECT_NE(std::string(state.LastApplyMessage).find("813x507"), std::string::npos);
+    EXPECT_NE(XText(state.LastApplyMessage).Find("813x507"), XText::NPos);
     EXPECT_FALSE(state.TransitionPending);
     EXPECT_FALSE(state.RenderFullScreen);
     EXPECT_EQ(runtime.displayTransitionCount, 0);
@@ -1150,7 +1208,7 @@ TEST_F(HostApiTest, ResizeWhileUnfocusedRevalidatesPendingFullscreen)
     r.Height = 1080;
     r.Bpp = 32;
     ASSERT_EQ(display->ApplyDisplay(&r, nullptr), BP_OK);
-    runtime.drivers[0].modes.pop_back();
+    runtime.drivers[0].modes.PopBack();
     service.DrainPendingActions();
     ASSERT_EQ(display->GetState(&state), BP_OK);
     EXPECT_EQ(state.LastApplyStatus, BP_OK);
@@ -1162,7 +1220,7 @@ TEST_F(HostApiTest, ResizeWhileUnfocusedRevalidatesPendingFullscreen)
 
 TEST_F(HostApiTest, GameModeKeepsValidPreferenceForDifferentRestartDriver)
 {
-    auto &map = service.Drivers();
+    DriverMap &map = service.Drivers();
     map.Add(0, "sdlgpu", false);
     map.Add(1, "opengl", true);
     BP_DisplayApplyRequest request{};
@@ -1180,7 +1238,7 @@ TEST_F(HostApiTest, GameModeKeepsValidPreferenceForDifferentRestartDriver)
     service.CommitWindowMode();
     ASSERT_EQ(config->Save(), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(map.Resolve(disk, -1), 1);
     EXPECT_EQ(disk.width, 1280);
     EXPECT_EQ(disk.height, 720);
@@ -1224,7 +1282,7 @@ TEST_F(HostApiTest, GameModeSupersedesOnlyOlderModeRequests)
     EXPECT_EQ(runtime.persistentConfig.width, 640);
     EXPECT_EQ(runtime.displayTransitionCount, 0);
 
-    const auto revision = service.ModeRevision();
+    const bp_uint64_t revision = service.ModeRevision();
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.CommitWindowMode(revision);
     service.DrainPendingActions();
@@ -1235,13 +1293,7 @@ TEST_F(HostApiTest, GameModeSupersedesOnlyOlderModeRequests)
 
 TEST_F(HostApiTest, NewerFullscreenRequestSurvivesUserToggleCallback)
 {
-    runtime.duringTransition = [&] {
-        BP_DisplayApplyRequest request{};
-        request.StructSize = sizeof(request);
-        request.FieldMask = BP_DISPLAY_FIELD_FULLSCREEN;
-        request.FullScreen = 0;
-        ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
-    };
+    runtime.duringTransition = display;
     ASSERT_TRUE(service.SetUserFullscreen(true));
     EXPECT_TRUE(runtime.renderFullscreen);
     EXPECT_FALSE(runtime.persistentConfig.fullscreen);
@@ -1295,16 +1347,14 @@ TEST_F(HostApiTest, ManualResizeCanToggleWithoutAllowingCustomConfig)
 TEST_F(HostApiTest, HiddenResizableWindowRestoresLogicalSizeWithDefaultSettings)
 {
     ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_VIDEO)) << SDL_GetError();
-    auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
-        SDL_CreateWindow("Player resize", 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE),
-        SDL_DestroyWindow);
-    ASSERT_TRUE(window) << SDL_GetError();
+    HostTestWindow window(SDL_CreateWindow("Player resize", 640, 480, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE));
+    ASSERT_TRUE(window.Get()) << SDL_GetError();
     ASSERT_FALSE(runtime.runtimeConfig.widescreen);
-    runtime.window = window.get();
-    ASSERT_TRUE(SDL_SetWindowSize(window.get(), 813, 507));
-    ASSERT_TRUE(SDL_SyncWindow(window.get()));
+    runtime.window = window.Get();
+    ASSERT_TRUE(SDL_SetWindowSize(window.Get(), 813, 507));
+    ASSERT_TRUE(SDL_SyncWindow(window.Get()));
     int width, height;
-    ASSERT_TRUE(SDL_GetWindowSize(window.get(), &width, &height));
+    ASSERT_TRUE(SDL_GetWindowSize(window.Get(), &width, &height));
     ASSERT_EQ(width, 813);
     ASSERT_EQ(height, 507);
     service.WindowResized(width, height);
@@ -1319,7 +1369,7 @@ TEST_F(HostApiTest, HiddenResizableWindowRestoresLogicalSizeWithDefaultSettings)
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
     EXPECT_FALSE(runtime.renderFullscreen);
-    ASSERT_TRUE(SDL_GetWindowSize(window.get(), &width, &height));
+    ASSERT_TRUE(SDL_GetWindowSize(window.Get(), &width, &height));
     EXPECT_EQ(width, 813);
     EXPECT_EQ(height, 507);
     EXPECT_EQ(runtime.runtimeConfig.width, width);
@@ -1332,7 +1382,7 @@ TEST_F(HostApiTest, RemovedDesktopModeDoesNotTrapUserInFullscreen)
     runtime.runtimeConfig.widescreen = true;
     service.WindowResized(813, 507);
     ASSERT_TRUE(service.SetUserFullscreen(true));
-    runtime.drivers[0].modes.resize(4);
+    runtime.drivers[0].modes.Resize(4);
     ASSERT_TRUE(service.SetUserFullscreen(false));
     EXPECT_FALSE(runtime.renderFullscreen);
     EXPECT_EQ(runtime.runtimeConfig.width, 640);
@@ -1340,7 +1390,7 @@ TEST_F(HostApiTest, RemovedDesktopModeDoesNotTrapUserInFullscreen)
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 3);
 
     ASSERT_TRUE(service.SetUserFullscreen(true));
-    runtime.drivers[0].modes.clear();
+    runtime.drivers[0].modes.Clear();
     ASSERT_TRUE(service.SetUserFullscreen(false));
     EXPECT_FALSE(runtime.renderFullscreen);
     BP_DisplayState state{};
@@ -1353,7 +1403,7 @@ TEST_F(HostApiTest, RemovedDesktopModeDoesNotTrapUserInFullscreen)
 TEST_F(HostApiTest, SmallerDesktopRestoresFittingModeWithoutOverwritingPreferredSize)
 {
     runtime.persistentConfig.widescreen = runtime.runtimeConfig.widescreen = true;
-    runtime.drivers[0].modes.push_back({6, 1280, 720, 32, 60});
+    runtime.drivers[0].modes.PushBack({6, 1280, 720, 32, 60});
     BP_DisplayApplyRequest request{};
     request.StructSize = sizeof(request);
     request.FieldMask = BP_DISPLAY_FIELD_MODE;
@@ -1372,7 +1422,7 @@ TEST_F(HostApiTest, SmallerDesktopRestoresFittingModeWithoutOverwritingPreferred
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 6);
     ASSERT_EQ(config->Save(), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_FALSE(disk.fullscreen);
     EXPECT_EQ(disk.width, 1500);
     EXPECT_EQ(disk.height, 900);
@@ -1389,9 +1439,9 @@ TEST_F(HostApiTest, FullscreenOnlyRebindsNativeIndexWhenModesAreReordered)
     service.DrainPendingActions();
     ASSERT_FALSE(runtime.renderFullscreen);
 
-    auto &modes = runtime.drivers[0].modes;
-    modes.erase(modes.begin() + 3); // 640x480 at 75 Hz disappears.
-    for (size_t i = 0; i < modes.size(); ++i)
+    XBuffer<PlayerDisplayModeEntry> &modes = runtime.drivers[0].modes;
+    modes.Erase(modes.begin() + 3); // 640x480 at 75 Hz disappears.
+    for (size_t i = 0; i < modes.Size(); ++i)
         modes[i].nativeModeIndex = static_cast<int>(i);
     runtime.windowFocused = true;
     service.DrainPendingActions();
@@ -1412,7 +1462,7 @@ TEST_F(HostApiTest, FullscreenOnlyUsesRevalidatedDepthWithoutChangingPreference)
     request.FieldMask = BP_DISPLAY_FIELD_FULLSCREEN;
     request.FullScreen = 1;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
-    runtime.drivers[0].modes.resize(2); // Only 8 and 16 bpp remain.
+    runtime.drivers[0].modes.Resize(2); // Only 8 and 16 bpp remain.
     service.DrainPendingActions();
 
     BP_DisplayState state{};
@@ -1428,7 +1478,7 @@ TEST_F(HostApiTest, FullscreenOnlyUsesRevalidatedDepthWithoutChangingPreference)
 
 TEST_F(HostApiTest, FailedFullscreenDoesNotCommitRevalidatedDepth)
 {
-    runtime.drivers[0].modes.resize(2);
+    runtime.drivers[0].modes.Resize(2);
     runtime.failNextDisplayTransition = true;
     ASSERT_FALSE(service.SetUserFullscreen(true));
     EXPECT_EQ(runtime.depthAtDispatch, 16);
@@ -1452,6 +1502,30 @@ TEST_F(HostApiTest, DefaultManualWindowSurvivesRepeatedFullscreenToggles)
     }
 }
 
+static void CheckFullscreen(const HostTestWindow &window, const MockHostRuntime &runtime, const BP_DisplayInterface *display,
+                            const BP_ConfigInterface *config, bp_uint32_t widthIndex)
+{
+    int width, height;
+    ASSERT_TRUE(ReadBorderlessSize(window.Get(), width, height));
+    EXPECT_EQ(width, runtime.desktopWidth);
+    EXPECT_EQ(height, runtime.desktopHeight);
+    BP_DisplayState state{};
+    state.StructSize = sizeof(state);
+    ASSERT_EQ(display->GetState(&state), BP_OK);
+    EXPECT_TRUE(state.RenderFullScreen);
+    EXPECT_EQ(state.Width, width);
+    EXPECT_EQ(state.Height, height);
+    EXPECT_EQ(state.NativeScreenMode, 4);
+    EXPECT_EQ(state.RefreshRate, 60);
+    EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 4);
+    EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ), 4);
+    BP_SettingState setting{};
+    setting.StructSize = sizeof(setting);
+    ASSERT_EQ(config->GetSettingState(widthIndex, &setting), BP_OK);
+    EXPECT_EQ(setting.RuntimeValue.Data.IntValue, width);
+    EXPECT_EQ(setting.PersistentValue.Data.IntValue, 640);
+}
+
 TEST_F(HostApiTest, BorderlessFullscreenReportsSdlLogicalSizeAndRestoresWindow)
 {
     // Use SDL's virtual display so CI executes an actual borderless switch
@@ -1459,60 +1533,37 @@ TEST_F(HostApiTest, BorderlessFullscreenReportsSdlLogicalSizeAndRestoresWindow)
     ASSERT_TRUE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
     ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_VIDEO)) << SDL_GetError();
     ASSERT_STREQ(SDL_GetCurrentVideoDriver(), "dummy");
-    auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
-        SDL_CreateWindow("Borderless", 640, 480, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY),
-        SDL_DestroyWindow);
-    ASSERT_TRUE(window) << SDL_GetError();
-    runtime.window = window.get();
+    HostTestWindow window(SDL_CreateWindow("Borderless", 640, 480, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+    ASSERT_TRUE(window.Get()) << SDL_GetError();
+    runtime.window = window.Get();
     runtime.useBorderlessWindow = true;
-    const auto *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window.get()));
+    const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window.Get()));
     ASSERT_NE(desktop, nullptr);
     runtime.desktopWidth = desktop->w;
     runtime.desktopHeight = desktop->h;
     ASSERT_TRUE(desktop->w != 640 || desktop->h != 480);
-    runtime.drivers[0].modes.resize(4);
-    runtime.drivers[0].modes.push_back({4, desktop->w, desktop->h, 32, 60});
+    runtime.drivers[0].modes.Resize(4);
+    runtime.drivers[0].modes.PushBack({4, desktop->w, desktop->h, 32, 60});
     bp_uint32_t widthIndex;
     ASSERT_EQ(config->FindSetting("Graphics", "Width", &widthIndex), BP_OK);
-    const auto checkFullscreen = [&] {
-        int width, height;
-        ASSERT_TRUE(ReadBorderlessSize(window.get(), width, height));
-        EXPECT_EQ(width, runtime.desktopWidth);
-        EXPECT_EQ(height, runtime.desktopHeight);
-        BP_DisplayState state{};
-        state.StructSize = sizeof(state);
-        ASSERT_EQ(display->GetState(&state), BP_OK);
-        EXPECT_TRUE(state.RenderFullScreen);
-        EXPECT_EQ(state.Width, width);
-        EXPECT_EQ(state.Height, height);
-        EXPECT_EQ(state.NativeScreenMode, 4);
-        EXPECT_EQ(state.RefreshRate, 60);
-        EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 4);
-        EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ), 4);
-        BP_SettingState setting{};
-        setting.StructSize = sizeof(setting);
-        ASSERT_EQ(config->GetSettingState(widthIndex, &setting), BP_OK);
-        EXPECT_EQ(setting.RuntimeValue.Data.IntValue, width);
-        EXPECT_EQ(setting.PersistentValue.Data.IntValue, 640);
-    };
 
     // Startup and focus changes use direct notifications outside the
     // deferred action queue. Neither should rewrite the return size.
-    ASSERT_TRUE(ApplyBorderlessFullscreen(window.get(), true));
+    ASSERT_TRUE(ApplyBorderlessFullscreen(window.Get(), true));
     runtime.renderFullscreen = runtime.runtimeConfig.fullscreen = true;
     service.CaptureStartupConfig(runtime.runtimeConfig);
-    checkFullscreen();
+    CheckFullscreen(window, runtime, display, config, widthIndex);
     BP_SettingState startup{};
     startup.StructSize = sizeof(startup);
     ASSERT_EQ(config->GetSettingState(widthIndex, &startup), BP_OK);
     EXPECT_EQ(startup.StartupValue.Data.IntValue, runtime.desktopWidth);
-    ASSERT_TRUE(ApplyBorderlessFullscreen(window.get(), false));
+    ASSERT_TRUE(ApplyBorderlessFullscreen(window.Get(), false));
     runtime.renderFullscreen = runtime.runtimeConfig.fullscreen = false;
     service.NotifyDisplayChanged(false);
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 3);
 
     ASSERT_TRUE(service.SetUserFullscreen(true));
-    checkFullscreen();
+    CheckFullscreen(window, runtime, display, config, widthIndex);
     // Repeated resize notifications must neither change the revision nor
     // turn the desktop pixels into a saved window size.
     bp_uint64_t before, after;
@@ -1522,7 +1573,7 @@ TEST_F(HostApiTest, BorderlessFullscreenReportsSdlLogicalSizeAndRestoresWindow)
     EXPECT_EQ(before, after);
     ASSERT_EQ(config->Save(), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.width, 640);
     EXPECT_EQ(disk.height, 480);
     EXPECT_TRUE(disk.fullscreen);
@@ -1533,15 +1584,18 @@ TEST_F(HostApiTest, BorderlessFullscreenReportsSdlLogicalSizeAndRestoresWindow)
     request.FullScreen = 1;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
-    checkFullscreen();
+    CheckFullscreen(window, runtime, display, config, widthIndex);
     request.FullScreen = 0;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
     int width, height;
-    ASSERT_TRUE(SDL_GetWindowSize(window.get(), &width, &height));
+    ASSERT_TRUE(SDL_GetWindowSize(window.Get(), &width, &height));
     EXPECT_EQ(width, 640);
     EXPECT_EQ(height, 480);
     EXPECT_EQ(CurrentMode(display, 0, BP_DISPLAY_MODE_FILTER_ALL), 3);
     EXPECT_EQ(runtime.persistentConfig.width, 640);
     runtime.window = nullptr;
 }
+
+#include "HostProcessCases.h"
+#include "HostPersistenceCases.h"

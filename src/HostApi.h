@@ -1,24 +1,26 @@
 #ifndef PLAYER_HOSTAPI_H
 #define PLAYER_HOSTAPI_H
 
-#include <string>
-#include <vector>
-
 #include "BallancePlayer/HostApi.h"
 #include "GameConfig.h"
 #include "DriverMap.h"
 #include "Installation.h"
 
-#include <array>
-namespace PlayerHost {
-struct Session {
-  PlayerInstall::Use installation;
-  std::array<std::string, BP_PATH_EXECUTABLE + 1> paths;
-  void Clear() { installation.Release(); paths = {}; }
+struct PlayerHostSession
+{
+    PlayerInstallation installation;
+    XFixedArray<XText, BP_PATH_EXECUTABLE + 1> paths;
+
+    static PlayerHostSession &Active();
+    static XText ExecutablePath();
+
+    void Clear()
+    {
+        installation.Release();
+        for (int i = 0; i <= BP_PATH_EXECUTABLE; ++i)
+            paths[i].Clear();
+    }
 };
-Session &Active();
-std::string ExecutablePath();
-} // namespace PlayerHost
 
 struct PlayerDisplayModeEntry
 {
@@ -46,12 +48,12 @@ public:
     virtual bool IsModalDialogOpen() const = 0;
     virtual bool IsRestartSupported() const = 0;
     virtual bool IsRestartScheduled() const = 0;
-    virtual std::string GetExecutablePath() const = 0;
+    virtual XText GetExecutablePath() const = 0;
 
     virtual int GetDriverCount() const = 0;
-    virtual bool GetDriverInfo(int driverIndex, std::string &outName, std::string &outDesc,
+    virtual bool GetDriverInfo(int driverIndex, XText &outName, XText &outDesc,
                                int &outRawModeCount, unsigned int &outFlags) const = 0;
-    virtual bool GetRawDisplayModes(int driverIndex, std::vector<PlayerDisplayModeEntry> &outModes) const = 0;
+    virtual bool GetRawDisplayModes(int driverIndex, XBuffer<PlayerDisplayModeEntry> &outModes) const = 0;
     virtual bool GetDesktopSize(int &width, int &height) const = 0;
     virtual bool GetFullscreenSize(int &width, int &height) const = 0;
     bool ResolveMode(const CGameConfig &config, int driver, PlayerDisplayModeEntry &out,
@@ -63,7 +65,7 @@ public:
     virtual bool ApplyWindowPosition(int x, int y, bool center, int &outActualX, int &outActualY) = 0;
     virtual bool ApplyDisplayTransition(int driver, const PlayerDisplayModeEntry *mode,
                                         bool changeFullscreen, bool targetFullscreen,
-                                        std::string &outError) = 0;
+                                        XText &outError) = 0;
     virtual bool ScheduleRestart(bp_uint32_t restartFlags) = 0;
 };
 
@@ -181,7 +183,7 @@ private:
                          bool mode, bool fullscreen, PlayerDisplayModeEntry &out) const;
     bool ResolveSafeDefaultDisplay(int &driver, int &width, int &height, int &bpp) const;
     bool BuildFilteredModes(int driverIndex, BP_DisplayModeFilter filter,
-                            std::vector<PlayerDisplayModeEntry> &outModes) const;
+                            XBuffer<PlayerDisplayModeEntry> &outModes) const;
     void ClearPendingActions();
     void SupersedeDisplay(bool mode, bool fullscreen);
     bool QueueDisplay(const CGameConfig &target, int driver, bool live, bool mode, bool fullscreen);
@@ -208,17 +210,15 @@ private:
     bp_uint64_t m_DisplayRevision;
     PendingActions m_Pending;
     bp_int32_t m_LastDisplayApplyStatus;
-    std::string m_LastDisplayApplyMessage;
+    XText m_LastDisplayApplyMessage;
 };
 
 class CKTimeManager;
 class CKContext;
-namespace PlayerLifecycle {
-void ResetForStartup(CKContext *context);
-bool CanStart();
-bool Ready(CKTimeManager *clock = nullptr);
-void Exit();
-void ReleaseInstallation(PlayerInstall::Use &use);
-}
+void PlayerLifecycleResetForStartup(CKContext *context);
+bool PlayerLifecycleCanStart();
+bool PlayerLifecycleReady(CKTimeManager *clock = nullptr);
+void PlayerLifecycleExit();
+void PlayerLifecycleReleaseInstallation(PlayerInstallation &use);
 
 #endif // PLAYER_HOSTAPI_H

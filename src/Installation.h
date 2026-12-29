@@ -1,33 +1,35 @@
-#pragma once
+#ifndef PLAYER_INSTALLATION_H
+#define PLAYER_INSTALLATION_H
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #endif
-#include <stdexcept>
-#include <string>
-#include <vector>
 
-namespace PlayerInstall {
-class Use
+#include "XBuffer.h"
+#include "XText.h"
+
+class PlayerInstallation
 {
 public:
-    Use() {}
-    ~Use() { Release(); }
-    void Acquire(const char *root, const std::vector<std::string> &components, bool utf8 = false);
+    PlayerInstallation() {}
+    ~PlayerInstallation() { Release(); }
+    void Acquire(const char *root, const XBuffer<XText> &components, bool utf8 = false);
     void Release();
     void Detach();
-    operator bool() const { return !m_Locks.empty(); }
-    std::string gameRoot;
+    operator bool() const { return !m_Locks.IsEmpty(); }
+    XText gameRoot;
 
 private:
-    Use(const Use &);
-    Use &operator=(const Use &);
+    PlayerInstallation(const PlayerInstallation &);
+    PlayerInstallation &operator=(const PlayerInstallation &);
 #ifdef _WIN32
-    std::vector<HANDLE> m_Locks;
+    XBuffer<HANDLE> m_Locks;
 #else
-    std::vector<int> m_Locks;
+    XBuffer<int> m_Locks;
 #endif
 };
-}
+
+#endif // PLAYER_INSTALLATION_H

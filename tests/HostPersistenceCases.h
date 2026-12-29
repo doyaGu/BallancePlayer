@@ -3,7 +3,7 @@ TEST_F(HostApiTest, LivePreviewSurvivesDrainWithoutPersistingCoordinates)
 {
     const int original = runtime.persistentConfig.posX;
     BP_ConfigEdit edits[2]{};
-    for (auto &edit : edits)
+    for (BP_ConfigEdit &edit : edits)
     {
         edit.StructSize = sizeof(edit);
         edit.Section = "Window";
@@ -24,10 +24,10 @@ TEST_F(HostApiTest, LivePreviewSurvivesDrainWithoutPersistingCoordinates)
     EXPECT_EQ(runtime.runtimeConfig.posX, -703);
     EXPECT_EQ(runtime.persistentConfig.posX, original);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.posX, original);
     ASSERT_EQ(config->Save(), BP_OK);
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.posX, original);
 }
 
@@ -55,7 +55,7 @@ TEST_F(HostApiTest, UnrelatedSaveDoesNotCommitFullscreenPreview)
     request.Edits = &edit;
     ASSERT_EQ(config->ApplyEdits(&request, nullptr), BP_OK);
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_TRUE(disk.verbose);
     EXPECT_FALSE(disk.fullscreen);
 }
@@ -63,7 +63,7 @@ TEST_F(HostApiTest, UnrelatedSaveDoesNotCommitFullscreenPreview)
 TEST_F(HostApiTest, SavedPositionSupersedesPendingMove)
 {
     BP_ConfigEdit edits[2]{};
-    for (auto &edit : edits)
+    for (BP_ConfigEdit &edit : edits)
     {
         edit.StructSize = sizeof(edit);
         edit.Section = "Window";
@@ -81,7 +81,7 @@ TEST_F(HostApiTest, SavedPositionSupersedesPendingMove)
     ASSERT_EQ(config->ApplyEdits(&request, nullptr), BP_OK);
     service.DrainPendingActions();
     CGameConfig disk;
-    disk.LoadFromIni(iniPath.c_str());
+    disk.LoadFromIni(iniPath.CStr());
     EXPECT_EQ(disk.posX, -903);
     EXPECT_EQ(runtime.persistentConfig.posX, -903);
     EXPECT_EQ(runtime.windowPosApplyCount, 0);
@@ -118,6 +118,18 @@ TEST_F(HostApiTest, PendingFullscreenIsSupersededOnlyByCommittedEdits)
     EXPECT_FALSE(state.TransitionPending);
 }
 
+static void CheckDisplaySettings(const BP_DisplayInterface *display, const MockHostRuntime &runtime,
+                                 int liveWidth, int liveHeight, int savedWidth)
+{
+    BP_DisplayState state{};
+    state.StructSize = sizeof(state);
+    ASSERT_EQ(display->GetState(&state), BP_OK);
+    EXPECT_EQ(state.Width, liveWidth);
+    EXPECT_EQ(state.Height, liveHeight);
+    EXPECT_EQ(state.Bpp, runtime.runtimeConfig.bpp);
+    EXPECT_EQ(runtime.persistentConfig.width, savedWidth);
+}
+
 TEST_F(HostApiTest, DisplayStateReportsLiveModeIndependentlyOfSavedMode)
 {
     BP_DisplayApplyRequest request{};
@@ -126,31 +138,22 @@ TEST_F(HostApiTest, DisplayStateReportsLiveModeIndependentlyOfSavedMode)
     request.Width = 1920;
     request.Height = 1080;
     request.Bpp = 32;
-    const auto check = [&](int liveWidth, int liveHeight, int savedWidth) {
-        BP_DisplayState state{};
-        state.StructSize = sizeof(state);
-        ASSERT_EQ(display->GetState(&state), BP_OK);
-        EXPECT_EQ(state.Width, liveWidth);
-        EXPECT_EQ(state.Height, liveHeight);
-        EXPECT_EQ(state.Bpp, runtime.runtimeConfig.bpp);
-        EXPECT_EQ(runtime.persistentConfig.width, savedWidth);
-    };
     request.ApplyFlags = BP_APPLY_NO_PERSIST;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
-    check(1920, 1080, 640);
+    CheckDisplaySettings(display, runtime, 1920, 1080, 640);
     request.Width = 640;
     request.Height = 480;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
-    check(640, 480, 640);
+    CheckDisplaySettings(display, runtime, 640, 480, 640);
 
     request.Width = 1920;
     request.Height = 1080;
     request.ApplyFlags = BP_APPLY_NO_LIVE;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
-    check(640, 480, 1920);
+    CheckDisplaySettings(display, runtime, 640, 480, 1920);
 
     request.ApplyFlags = BP_APPLY_NO_PERSIST;
     request.Width = 640;
@@ -158,31 +161,12 @@ TEST_F(HostApiTest, DisplayStateReportsLiveModeIndependentlyOfSavedMode)
     request.Bpp = 16;
     ASSERT_EQ(display->ApplyDisplay(&request, nullptr), BP_OK);
     service.DrainPendingActions();
-    check(640, 480, 1920);
+    CheckDisplaySettings(display, runtime, 640, 480, 1920);
     EXPECT_EQ(runtime.runtimeConfig.bpp, 16);
     EXPECT_EQ(runtime.persistentConfig.bpp, 32);
 }
 
 // Return the matching native index, and reject multiple current entries.
-static int CurrentMode(const BP_DisplayInterface *display, int driver, BP_DisplayModeFilter filter)
-{
-    bp_uint32_t count = 0;
-    EXPECT_EQ(display->GetDisplayModeCount(driver, filter, &count), BP_OK);
-    int current = -1;
-    for (bp_uint32_t i = 0; i < count; ++i)
-    {
-        BP_DisplayModeInfo mode{};
-        mode.StructSize = sizeof(mode);
-        EXPECT_EQ(display->GetDisplayModeInfo(driver, i, filter, &mode), BP_OK);
-        if (mode.Flags & BP_DISPLAY_MODE_CURRENT)
-        {
-            EXPECT_EQ(current, -1);
-            current = mode.NativeModeIndex;
-        }
-    }
-    return current;
-}
-
 TEST_F(HostApiTest, CurrentModeTracksPreviewAndRefreshGroup)
 {
     runtime.runtimeConfig.screenMode = 2; // 640x480 at 60 Hz, below the group maximum.

@@ -1,120 +1,137 @@
 #include "HostApi.h"
-#include <thread>
+#include "CKAll.h"
+#include <PlayerBuildConfig.h>
+#include <SDL3/SDL.h>
+
 #include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
 #ifndef _WIN32
 #include <unistd.h>
 #endif
-#include "CKAll.h"
-namespace PlayerLifecycle {
-static struct Responsibility {
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+struct PlayerCleanup
+{
     void *owner;
-    bp_int32_t (BP_CDECL *step)(void *);
-    void (BP_CDECL *notify)(void *);
-    std::thread::id main;
+    bp_int32_t(BP_CDECL *step)(void *);
+    void(BP_CDECL *notify)(void *);
+    SDL_ThreadID main;
     bool exiting;
     bool waiting;
-} state = {};
-static bool quarantined = false;
-bool CanStart() { return !quarantined; }
-static bp_int32_t BP_CDECL Register(void *owner, bp_int32_t (BP_CDECL *step)(void *),
-                                    void (BP_CDECL *notify)(void *));
-static bp_int32_t BP_CDECL Complete(void *owner)
+};
+
+static PlayerCleanup g_Cleanup = {};
+static bool g_Quarantined = false;
+bool PlayerLifecycleCanStart()
 {
-    if (!owner || state.owner != owner) return BP_ERROR_INVALID_ARGUMENT;
-    if (state.main != std::this_thread::get_id()) return BP_ERROR_WRONG_THREAD;
-    state = {};
+    return !g_Quarantined;
+}
+static bp_int32_t BP_CDECL PlayerLifecycleRegister(void *owner, bp_int32_t(BP_CDECL *step)(void *),
+                                                   void(BP_CDECL *notify)(void *));
+static bp_int32_t BP_CDECL PlayerLifecycleComplete(void *owner)
+{
+    if (!owner || g_Cleanup.owner != owner)
+        return BP_ERROR_INVALID_ARGUMENT;
+    if (g_Cleanup.main != SDL_GetCurrentThreadID())
+        return BP_ERROR_WRONG_THREAD;
+    g_Cleanup = PlayerCleanup();
     return BP_OK;
 }
-void ResetForStartup(CKContext *context)
+void PlayerLifecycleResetForStartup(CKContext *context)
 {
     // A new world can reuse the same cleanup registration and complete its
     // first step synchronously. Do not depend on observing a BUSY result.
     context->Reset();
-    state.waiting = true;
+    g_Cleanup.waiting = true;
 }
-bool Ready(CKTimeManager *clock)
+bool PlayerLifecycleReady(CKTimeManager *clock)
 {
-    if (quarantined || state.exiting) return false;
-    if (!state.owner) return true;
-    const auto result = state.step(state.owner);
-    if (quarantined || state.exiting) return false;
+    if (g_Quarantined || g_Cleanup.exiting)
+        return false;
+    if (!g_Cleanup.owner)
+        return true;
+    const bp_int32_t result = g_Cleanup.step(g_Cleanup.owner);
+    if (g_Quarantined || g_Cleanup.exiting)
+        return false;
     if (result != BP_OK)
     {
-        state.waiting = true;
+        g_Cleanup.waiting = true;
         return false;
     }
     // ResetChronos only controls the frame limiters. Rebase the game clock
     // exactly once on admission, including after an engine reset. Do not
     // replay CKContext::Play or disturb a paused game or accumulated play time.
-    if (state.waiting && clock && !clock->IsPaused())
+    if (g_Cleanup.waiting && clock && !clock->IsPaused())
         clock->OnCKPlay();
-    state.waiting = false;
+    g_Cleanup.waiting = false;
     return true;
 }
-void Exit()
+void PlayerLifecycleExit()
 {
-    if (state.owner && !state.exiting) {
-        state.exiting = true;
-        state.notify(state.owner);
+    if (g_Cleanup.owner && !g_Cleanup.exiting)
+    {
+        g_Cleanup.exiting = true;
+        g_Cleanup.notify(g_Cleanup.owner);
     }
 }
-void ReleaseInstallation(PlayerInstall::Use &use)
+void PlayerLifecycleReleaseInstallation(PlayerInstallation &use)
 {
-    if (!state.owner) { use.Release(); return; }
+    if (!g_Cleanup.owner)
+    {
+        use.Release();
+        return;
+    }
     // Never call into a module after CKShutdown. Keep every lease until process exit.
-    quarantined = true;
+    g_Quarantined = true;
     // Deliberate process lifetime. A graphics fallback must not restart CK.
     use.Detach();
-    state = {};
-}
-}
-
-#include <PlayerBuildConfig.h>
-#include <SDL3/SDL.h>
-#include <cstring>
-
-PlayerHost::Session &PlayerHost::Active() {
-  static Session session;
-  return session;
+    g_Cleanup = PlayerCleanup();
 }
 
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#endif
+PlayerHostSession &PlayerHostSession::Active()
+{
+    static PlayerHostSession session;
+    return session;
+}
 
-std::string PlayerHost::ExecutablePath() {
+XText PlayerHostSession::ExecutablePath()
+{
 #ifdef _WIN32
-  std::wstring path(32768, L'\0');
-  auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-  if (!n || n >= path.size())
-    throw std::runtime_error("cannot locate Player executable");
-  const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.data(), n,
-                                        nullptr, 0, nullptr, nullptr);
-  if (!count) throw std::runtime_error("invalid executable path");
-  std::string bytes(count, 0);
-  if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.data(), n, bytes.data(),
-                          count, nullptr, nullptr) != count)
-    throw std::runtime_error("cannot convert executable path");
-  return bytes;
+    XBuffer<wchar_t> path(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, path.Data(), DWORD(path.Size()));
+    if (!n || n >= path.Size())
+        throw std::runtime_error("cannot locate Player executable");
+    const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.Data(), n, nullptr, 0, nullptr, nullptr);
+    if (!count)
+        throw std::runtime_error("invalid executable path");
+    XText bytes(count, char(0));
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path.Data(), n, bytes.Data(), count, nullptr, nullptr) !=
+        count)
+        throw std::runtime_error("cannot convert executable path");
+    return bytes;
 #elif defined(__APPLE__)
-  uint32_t size = 0;
-  _NSGetExecutablePath(nullptr, &size);
-  std::vector<char> path(size);
-  if (_NSGetExecutablePath(path.data(), &size))
-    throw std::runtime_error("cannot locate Player executable");
-  char *resolved = realpath(path.data(), nullptr);
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    XBuffer<char> path(size);
+    if (_NSGetExecutablePath(path.Data(), &size))
+        throw std::runtime_error("cannot locate Player executable");
+    char *resolved = realpath(path.Data(), nullptr);
 #else
-  char *resolved = realpath("/proc/self/exe", nullptr);
+    char *resolved = realpath("/proc/self/exe", nullptr);
 #endif
 #ifndef _WIN32
-  if (!resolved) throw std::runtime_error("cannot locate Player executable");
-  std::string result(resolved);
-  free(resolved);
-  return result;
+    if (!resolved)
+        throw std::runtime_error("cannot locate Player executable");
+    XText result(resolved);
+    free(resolved);
+    return result;
 #endif
 }
 
-namespace {
 #if defined(_M_ARM64) || defined(__aarch64__)
 #define BP_ARCH "arm64"
 #elif defined(_WIN64) || defined(__x86_64__)
@@ -134,552 +151,551 @@ __attribute__((section("__DATA,.bphost"), used))
 #define BP_OS "linux"
 __attribute__((section(".bphost"), used))
 #endif
-const char descriptor[] =
-    "{\"schemaVersion\":1,\"hostId\":\"player\",\"version\":\"" PLAYER_VERSION
-    "\",\"runtime\":\"sdl\",\"os\":\"" BP_OS "\",\"arch\":\"" BP_ARCH "\","
-    "\"hostApi\":{\"major\":1,\"minor\":0},\"capabilities\":{"
-    "\"installationLock\":1,\"startupBarrier\":1,\"cleanup\":1,\"normalExit\":1}}";
-const char *BP_CDECL Capabilities() { return descriptor; }
-bp_int32_t BP_CDECL Locked() {
-  if (!SDL_IsMainThread())
-    return BP_ERROR_WRONG_THREAD;
-  return PlayerHost::Active().installation ? 1 : 0;
-}
-} // namespace
-
-namespace
+const char descriptor[] = "{\"schemaVersion\":1,\"hostId\":\"player\",\"version\":\"" PLAYER_VERSION
+                          "\",\"runtime\":\"sdl\",\"os\":\"" BP_OS "\",\"arch\":\"" BP_ARCH "\","
+                          "\"hostApi\":{\"major\":1,\"minor\":0},\"capabilities\":{"
+                          "\"installationLock\":1,\"startupBarrier\":1,\"cleanup\":1,\"normalExit\":1}}";
+static const char *BP_CDECL Capabilities()
 {
-    struct ChoiceDef
+    return descriptor;
+}
+static bp_int32_t BP_CDECL Locked()
+{
+    if (!SDL_IsMainThread())
+        return BP_ERROR_WRONG_THREAD;
+    return PlayerHostSession::Active().installation ? 1 : 0;
+}
+
+struct ChoiceDef
+{
+    bp_int32_t value;
+    const char *key;
+    const char *label;
+};
+
+struct CategoryDef
+{
+    const char *id;
+    const char *label;
+    const char *description;
+};
+
+struct SettingDef
+{
+    CGameConfig::FieldIndex fieldIndex;
+    bp_uint32_t categoryIndex;
+    const char *section;
+    const char *key;
+    const char *label;
+    const char *description;
+    BP_ValueType type;
+    BP_SettingSemantic semantic;
+    bp_uint32_t flags;
+    bp_int32_t defaultValue;
+    bp_int32_t minIntValue;
+    bp_int32_t maxIntValue;
+    const ChoiceDef *choices;
+    bp_uint32_t choiceCount;
+};
+
+static const ChoiceDef g_LogModeChoices[] = {
+    { eLogAppend,    "append",    "Append" },
+    { eLogOverwrite, "overwrite", "Overwrite" },
+};
+
+static const ChoiceDef g_BppChoices[] = {
+    { 16, "16", "16-bit" },
+    { 32, "32", "32-bit" },
+};
+
+static const ChoiceDef g_LanguageChoices[] = {
+    { 0, "de", "German" },
+    { 1, "en", "English" },
+    { 2, "es", "Spanish" },
+    { 3, "it", "Italian" },
+    { 4, "fr", "French" },
+};
+
+static const CategoryDef g_Categories[] = {
+    { "Startup",  "Startup",  "Startup and logging options." },
+    { "Graphics", "Graphics", "Render driver, resolution, color depth, and fullscreen mode." },
+    { "Window",   "Window",   "Window style, position, cursor clipping, and focus behavior." },
+    { "Game",     "Game",     "Game language, script hotfixes, and gameplay launch options." },
+};
+
+static const bp_uint32_t g_CategoryCount =
+    static_cast<bp_uint32_t>(sizeof(g_Categories) / sizeof(g_Categories[0]));
+
+static const SettingDef g_Settings[] = {
+    // Startup (0)
     {
-        bp_int32_t value;
-        const char *key;
-        const char *label;
-    };
-
-    struct CategoryDef
+        CGameConfig::eField_logMode, 0, "Startup", "LogMode", "Log Mode",
+        "Choose whether Player.log is appended to or overwritten on startup.",
+        BP_VALUE_INT, BP_SEMANTIC_CHOICE, BP_SETTING_REQUIRES_RESTART,
+        1, 0, 1, g_LogModeChoices, 2
+    },
     {
-        const char *id;
-        const char *label;
-        const char *description;
-    };
-
-    struct SettingDef
+        CGameConfig::eField_verbose, 0, "Startup", "Verbose", "Verbose Logging",
+        "Write more detailed diagnostic information to the log file.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY,
+        0, 0, 1, NULL, 0
+    },
     {
-        CGameConfig::FieldIndex fieldIndex;
-        bp_uint32_t categoryIndex;
-        const char *section;
-        const char *key;
-        const char *label;
-        const char *description;
-        BP_ValueType type;
-        BP_SettingSemantic semantic;
-        bp_uint32_t flags;
-        bp_int32_t defaultValue;
-        bp_int32_t minIntValue;
-        bp_int32_t maxIntValue;
-        const ChoiceDef *choices;
-        bp_uint32_t choiceCount;
-    };
+        CGameConfig::eField_manualSetup, 0, "Startup", "ManualSetup", "Manual Setup Dialog",
+        "Show the graphics setup dialog on next startup (auto-resets after launch).",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART | BP_SETTING_ONE_SHOT,
+        0, 0, 1, NULL, 0
+    },
 
-    static const ChoiceDef g_LogModeChoices[] = {
-        { eLogAppend,    "append",    "Append" },
-        { eLogOverwrite, "overwrite", "Overwrite" },
-    };
-
-    static const ChoiceDef g_BppChoices[] = {
-        { 16, "16", "16-bit" },
-        { 32, "32", "32-bit" },
-    };
-
-    static const ChoiceDef g_LanguageChoices[] = {
-        { 0, "de", "German" },
-        { 1, "en", "English" },
-        { 2, "es", "Spanish" },
-        { 3, "it", "Italian" },
-        { 4, "fr", "French" },
-    };
-
-    static const CategoryDef g_Categories[] = {
-        { "Startup",  "Startup",  "Startup and logging options." },
-        { "Graphics", "Graphics", "Render driver, resolution, color depth, and fullscreen mode." },
-        { "Window",   "Window",   "Window style, position, cursor clipping, and focus behavior." },
-        { "Game",     "Game",     "Game language, script hotfixes, and gameplay launch options." },
-    };
-
-    static const bp_uint32_t g_CategoryCount =
-        static_cast<bp_uint32_t>(sizeof(g_Categories) / sizeof(g_Categories[0]));
-
-    static const SettingDef g_Settings[] = {
-        // Startup (0)
-        {
-            CGameConfig::eField_logMode, 0, "Startup", "LogMode", "Log Mode",
-            "Choose whether Player.log is appended to or overwritten on startup.",
-            BP_VALUE_INT, BP_SEMANTIC_CHOICE, BP_SETTING_REQUIRES_RESTART,
-            1, 0, 1, g_LogModeChoices, 2
-        },
-        {
-            CGameConfig::eField_verbose, 0, "Startup", "Verbose", "Verbose Logging",
-            "Write more detailed diagnostic information to the log file.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_manualSetup, 0, "Startup", "ManualSetup", "Manual Setup Dialog",
-            "Show the graphics setup dialog on next startup (auto-resets after launch).",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART | BP_SETTING_ONE_SHOT,
-            0, 0, 1, NULL, 0
-        },
-
-        // Graphics (1)
-        {
-            CGameConfig::eField_driver, 1, "Graphics", "Driver", "Render Driver",
-            "Select the Virtools render driver index to use.",
-            BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
-            BP_SETTING_REQUIRES_RESTART | BP_SETTING_DISPLAY_COUPLED,
-            0, 0, 0, NULL, 0
-        },
-        {
-            CGameConfig::eField_bpp, 1, "Graphics", "BitsPerPixel", "Color Depth (BPP)",
-            "Select the display color depth for fullscreen modes.",
-            BP_VALUE_INT, BP_SEMANTIC_CHOICE,
-            BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
-            PLAYER_DEFAULT_BPP, 16, 32, g_BppChoices, 2
-        },
-        {
-            CGameConfig::eField_width, 1, "Graphics", "Width", "Width",
-            "Set the requested window width in SDL logical units.",
-            BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
-            BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
-            PLAYER_DEFAULT_WIDTH, 0, 0, NULL, 0
-        },
-        {
-            CGameConfig::eField_height, 1, "Graphics", "Height", "Height",
-            "Set the requested window height in SDL logical units.",
-            BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
-            BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
-            PLAYER_DEFAULT_HEIGHT, 0, 0, NULL, 0
-        },
-        {
-            CGameConfig::eField_fullscreen, 1, "Graphics", "FullScreen", "Fullscreen",
-            "Run the game in fullscreen instead of windowed mode.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DISPLAY_COUPLED,
-            BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
-            0, 0, 1, NULL, 0
-        },
-
-        // Window (2)
-        {
-            CGameConfig::eField_childWindowRendering, 2, "Window", "ChildWindowRendering", "Render in Child Window",
-            "Render through the child window path used by embedded windows.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_borderless, 2, "Window", "Borderless", "Borderless Window",
-            "Remove the normal window border when running windowed.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_clipCursor, 2, "Window", "ClipCursor", "Clip Cursor to Window",
-            "Keep the mouse cursor inside the game window.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_alwaysHandleInput, 2, "Window", "AlwaysHandleInput", "Always Handle Input",
-            "Continue processing input while the game window is not focused.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_posX, 2, "Window", "X", "Window Position X",
-            "Set the window X position in screen pixels (2147483647 centers the window).",
-            BP_VALUE_INT, BP_SEMANTIC_WINDOW_COORD, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
-            BP_WINDOW_COORD_AUTO, 0, 0, NULL, 0
-        },
-        {
-            CGameConfig::eField_posY, 2, "Window", "Y", "Window Position Y",
-            "Set the window Y position in screen pixels (2147483647 centers the window).",
-            BP_VALUE_INT, BP_SEMANTIC_WINDOW_COORD, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
-            BP_WINDOW_COORD_AUTO, 0, 0, NULL, 0
-        },
-
-        // Game (3)
-        {
-            CGameConfig::eField_langId, 3, "Game", "Language", "Game Language",
-            "Choose the game language ID written to Player.ini.",
-            BP_VALUE_INT, BP_SEMANTIC_CHOICE, BP_SETTING_REQUIRES_RESTART,
-            1, 0, 4, g_LanguageChoices, 5
-        },
-        {
-            CGameConfig::eField_skipOpening, 3, "Game", "SkipOpening", "Skip Opening Animation",
-            "Skip the opening animation when the game starts.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_applyHotfix, 3, "Game", "ApplyHotfix", "Apply Script Hotfixes",
-            "Apply built-in script fixes before gameplay starts.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            1, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_unlockFramerate, 3, "Game", "UnlockFramerate", "Unlock Framerate",
-            "Remove the original frame-rate cap.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_unlockWidescreen, 3, "Game", "UnlockWidescreen", "Unlock Widescreen",
-            "Allow non-4:3 display modes in the native graphics menu.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_unlockHighResolution, 3, "Game", "UnlockHighResolution", "Unlock High Resolution",
-            "Allow resolutions wider than 1600 pixels in the native graphics menu.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_debug, 3, "Game", "Debug", "Debug Mode",
-            "Enable Ballance's in-game debug mode.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_rookie, 3, "Game", "Rookie", "Rookie Mode",
-            "Enable Ballance's in-game rookie mode.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_fixLifeHud, 3, "Game", "FixLifeHud", "Fix life HUD position",
-            "Correct the position of the life counter.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            1, 0, 1, NULL, 0
-        },
-        {
-            CGameConfig::eField_widescreen, 1, "Graphics", "Widescreen", "Widescreen",
-            "Allow widescreen window sizes.",
-            BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
-            0, 0, 1, NULL, 0
-        },
-    };
-
-    static const bp_uint32_t g_SettingCount =
-        static_cast<bp_uint32_t>(sizeof(g_Settings) / sizeof(g_Settings[0]));
-
-    static BP_SettingValue MakeBoolValue(bool v)
+    // Graphics (1)
     {
-        BP_SettingValue out;
-        memset(&out, 0, sizeof(out));
-        out.Type = BP_VALUE_BOOL;
-        out.Data.BoolValue = v ? 1 : 0;
-        return out;
+        CGameConfig::eField_driver, 1, "Graphics", "Driver", "Render Driver",
+        "Select the Virtools render driver index to use.",
+        BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
+        BP_SETTING_REQUIRES_RESTART | BP_SETTING_DISPLAY_COUPLED,
+        0, 0, 0, NULL, 0
+    },
+    {
+        CGameConfig::eField_bpp, 1, "Graphics", "BitsPerPixel", "Color Depth (BPP)",
+        "Select the display color depth for fullscreen modes.",
+        BP_VALUE_INT, BP_SEMANTIC_CHOICE,
+        BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
+        PLAYER_DEFAULT_BPP, 16, 32, g_BppChoices, 2
+    },
+    {
+        CGameConfig::eField_width, 1, "Graphics", "Width", "Width",
+        "Set the requested window width in SDL logical units.",
+        BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
+        BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
+        PLAYER_DEFAULT_WIDTH, 0, 0, NULL, 0
+    },
+    {
+        CGameConfig::eField_height, 1, "Graphics", "Height", "Height",
+        "Set the requested window height in SDL logical units.",
+        BP_VALUE_INT, BP_SEMANTIC_DISPLAY_COUPLED,
+        BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
+        PLAYER_DEFAULT_HEIGHT, 0, 0, NULL, 0
+    },
+    {
+        CGameConfig::eField_fullscreen, 1, "Graphics", "FullScreen", "Fullscreen",
+        "Run the game in fullscreen instead of windowed mode.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DISPLAY_COUPLED,
+        BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY | BP_SETTING_DISPLAY_COUPLED,
+        0, 0, 1, NULL, 0
+    },
+
+    // Window (2)
+    {
+        CGameConfig::eField_childWindowRendering, 2, "Window", "ChildWindowRendering", "Render in Child Window",
+        "Render through the child window path used by embedded windows.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_borderless, 2, "Window", "Borderless", "Borderless Window",
+        "Remove the normal window border when running windowed.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_clipCursor, 2, "Window", "ClipCursor", "Clip Cursor to Window",
+        "Keep the mouse cursor inside the game window.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_alwaysHandleInput, 2, "Window", "AlwaysHandleInput", "Always Handle Input",
+        "Continue processing input while the game window is not focused.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_LIVE_APPLY,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_posX, 2, "Window", "X", "Window Position X",
+        "Set the window X position in screen pixels (2147483647 centers the window).",
+        BP_VALUE_INT, BP_SEMANTIC_WINDOW_COORD, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
+        BP_WINDOW_COORD_AUTO, 0, 0, NULL, 0
+    },
+    {
+        CGameConfig::eField_posY, 2, "Window", "Y", "Window Position Y",
+        "Set the window Y position in screen pixels (2147483647 centers the window).",
+        BP_VALUE_INT, BP_SEMANTIC_WINDOW_COORD, BP_SETTING_LIVE_APPLY | BP_SETTING_DEFERRED_APPLY,
+        BP_WINDOW_COORD_AUTO, 0, 0, NULL, 0
+    },
+
+    // Game (3)
+    {
+        CGameConfig::eField_langId, 3, "Game", "Language", "Game Language",
+        "Choose the game language ID written to Player.ini.",
+        BP_VALUE_INT, BP_SEMANTIC_CHOICE, BP_SETTING_REQUIRES_RESTART,
+        1, 0, 4, g_LanguageChoices, 5
+    },
+    {
+        CGameConfig::eField_skipOpening, 3, "Game", "SkipOpening", "Skip Opening Animation",
+        "Skip the opening animation when the game starts.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_applyHotfix, 3, "Game", "ApplyHotfix", "Apply Script Hotfixes",
+        "Apply built-in script fixes before gameplay starts.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        1, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_unlockFramerate, 3, "Game", "UnlockFramerate", "Unlock Framerate",
+        "Remove the original frame-rate cap.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_unlockWidescreen, 3, "Game", "UnlockWidescreen", "Unlock Widescreen",
+        "Allow non-4:3 display modes in the native graphics menu.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_unlockHighResolution, 3, "Game", "UnlockHighResolution", "Unlock High Resolution",
+        "Allow resolutions wider than 1600 pixels in the native graphics menu.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_debug, 3, "Game", "Debug", "Debug Mode",
+        "Enable Ballance's in-game debug mode.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_rookie, 3, "Game", "Rookie", "Rookie Mode",
+        "Enable Ballance's in-game rookie mode.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_fixLifeHud, 3, "Game", "FixLifeHud", "Fix life HUD position",
+        "Correct the position of the life counter.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        1, 0, 1, NULL, 0
+    },
+    {
+        CGameConfig::eField_widescreen, 1, "Graphics", "Widescreen", "Widescreen",
+        "Allow widescreen window sizes.",
+        BP_VALUE_BOOL, BP_SEMANTIC_DEFAULT, BP_SETTING_REQUIRES_RESTART,
+        0, 0, 1, NULL, 0
+    },
+};
+
+static const bp_uint32_t g_SettingCount =
+    static_cast<bp_uint32_t>(sizeof(g_Settings) / sizeof(g_Settings[0]));
+
+static BP_SettingValue MakeBoolValue(bool v)
+{
+    BP_SettingValue out;
+    memset(&out, 0, sizeof(out));
+    out.Type = BP_VALUE_BOOL;
+    out.Data.BoolValue = v ? 1 : 0;
+    return out;
+}
+
+static BP_SettingValue MakeIntValue(int v)
+{
+    BP_SettingValue out;
+    memset(&out, 0, sizeof(out));
+    out.Type = BP_VALUE_INT;
+    out.Data.IntValue = static_cast<bp_int32_t>(v);
+    return out;
+}
+
+static bool ValuesEqual(const BP_SettingValue &lhs, const BP_SettingValue &rhs)
+{
+    if (lhs.Type != rhs.Type)
+        return false;
+    if (lhs.Type == BP_VALUE_BOOL)
+        return (lhs.Data.BoolValue != 0) == (rhs.Data.BoolValue != 0);
+    if (lhs.Type == BP_VALUE_INT)
+        return lhs.Data.IntValue == rhs.Data.IntValue;
+    return true;
+}
+
+static BP_SettingValue ReadFieldFromConfig(const CGameConfig &config, CGameConfig::FieldIndex fieldIndex)
+{
+    switch (fieldIndex)
+    {
+#define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
+    case CGameConfig::eField_##member: return MakeBoolValue(config.member);
+#define X_INT(sec,key,member,def,cliLong,cliShort) \
+    case CGameConfig::eField_##member: return MakeIntValue(config.member);
+#define X_STRING(...)
+        GAMECONFIG_FIELDS
+#undef X_STRING
+#undef X_BOOL
+#undef X_INT
+    default:
+        break;
     }
+    BP_SettingValue none;
+    memset(&none, 0, sizeof(none));
+    none.Type = BP_VALUE_NONE;
+    return none;
+}
 
-    static BP_SettingValue MakeIntValue(int v)
+static bool WriteFieldToConfig(CGameConfig &config, CGameConfig::FieldIndex fieldIndex, const BP_SettingValue &val)
+{
+    switch (fieldIndex)
     {
-        BP_SettingValue out;
-        memset(&out, 0, sizeof(out));
-        out.Type = BP_VALUE_INT;
-        out.Data.IntValue = static_cast<bp_int32_t>(v);
-        return out;
-    }
-
-    static bool ValuesEqual(const BP_SettingValue &lhs, const BP_SettingValue &rhs)
-    {
-        if (lhs.Type != rhs.Type)
-            return false;
-        if (lhs.Type == BP_VALUE_BOOL)
-            return (lhs.Data.BoolValue != 0) == (rhs.Data.BoolValue != 0);
-        if (lhs.Type == BP_VALUE_INT)
-            return lhs.Data.IntValue == rhs.Data.IntValue;
+#define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
+    case CGameConfig::eField_##member: \
+        if (val.Type != BP_VALUE_BOOL) return false; \
+        config.member = (val.Data.BoolValue != 0); \
         return true;
-    }
-
-    static BP_SettingValue ReadFieldFromConfig(const CGameConfig &config, CGameConfig::FieldIndex fieldIndex)
-    {
-        switch (fieldIndex)
-        {
-#define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
-        case CGameConfig::eField_##member: return MakeBoolValue(config.member);
 #define X_INT(sec,key,member,def,cliLong,cliShort) \
-        case CGameConfig::eField_##member: return MakeIntValue(config.member);
+    case CGameConfig::eField_##member: \
+        if (val.Type != BP_VALUE_INT) return false; \
+        config.member = static_cast<int>(val.Data.IntValue); \
+        return true;
 #define X_STRING(...)
-            GAMECONFIG_FIELDS
+        GAMECONFIG_FIELDS
 #undef X_STRING
 #undef X_BOOL
 #undef X_INT
-        default:
-            break;
-        }
-        BP_SettingValue none;
-        memset(&none, 0, sizeof(none));
-        none.Type = BP_VALUE_NONE;
-        return none;
-    }
-
-    static bool WriteFieldToConfig(CGameConfig &config, CGameConfig::FieldIndex fieldIndex, const BP_SettingValue &val)
-    {
-        switch (fieldIndex)
-        {
-#define X_BOOL(sec,key,member,def,cliLong,cliShort,cliValue) \
-        case CGameConfig::eField_##member: \
-            if (val.Type != BP_VALUE_BOOL) return false; \
-            config.member = (val.Data.BoolValue != 0); \
-            return true;
-#define X_INT(sec,key,member,def,cliLong,cliShort) \
-        case CGameConfig::eField_##member: \
-            if (val.Type != BP_VALUE_INT) return false; \
-            config.member = static_cast<int>(val.Data.IntValue); \
-            return true;
-#define X_STRING(...)
-            GAMECONFIG_FIELDS
-#undef X_STRING
-#undef X_BOOL
-#undef X_INT
-        default:
-            return false;
-        }
-    }
-
-    static void CopyFixedUtf8(char *dest, size_t destSize, size_t *outLen, const std::string &utf8)
-    {
-        if (outLen)
-            *outLen = utf8.size();
-        if (!dest || destSize == 0)
-            return;
-        size_t copyLen = utf8.size();
-        if (copyLen >= destSize)
-            copyLen = destSize - 1;
-        if (copyLen > 0)
-            memcpy(dest, utf8.c_str(), copyLen);
-        dest[copyLen] = '\0';
-    }
-
-    static bool IsValidChoice(const SettingDef &def, bp_int32_t value)
-    {
-        if (!def.choices || def.choiceCount == 0)
-            return true;
-        for (bp_uint32_t i = 0; i < def.choiceCount; ++i)
-        {
-            if (def.choices[i].value == value)
-                return true;
-        }
+    default:
         return false;
     }
+}
 
-    static bool IsDisplayCoupledField(CGameConfig::FieldIndex fieldIndex)
+static void CopyFixedUtf8(char *dest, size_t destSize, size_t *outLen, const XText &utf8)
+{
+    if (outLen)
+        *outLen = utf8.Size();
+    if (!dest || destSize == 0)
+        return;
+    size_t copyLen = utf8.Size();
+    if (copyLen >= destSize)
+        copyLen = destSize - 1;
+    if (copyLen > 0)
+        memcpy(dest, utf8.CStr(), copyLen);
+    dest[copyLen] = '\0';
+}
+
+static bool IsValidChoice(const SettingDef &def, bp_int32_t value)
+{
+    if (!def.choices || def.choiceCount == 0)
+        return true;
+    for (bp_uint32_t i = 0; i < def.choiceCount; ++i)
     {
-        return fieldIndex == CGameConfig::eField_driver ||
-               fieldIndex == CGameConfig::eField_width ||
-               fieldIndex == CGameConfig::eField_height ||
-               fieldIndex == CGameConfig::eField_bpp;
+        if (def.choices[i].value == value)
+            return true;
     }
+    return false;
+}
 
-    static bp_int32_t CopyPathUtf8(const std::string &utf8, char *buffer, size_t capacity, size_t *outRequiredLength)
+static bool IsDisplayCoupledField(CGameConfig::FieldIndex fieldIndex)
+{
+    return fieldIndex == CGameConfig::eField_driver ||
+           fieldIndex == CGameConfig::eField_width ||
+           fieldIndex == CGameConfig::eField_height ||
+           fieldIndex == CGameConfig::eField_bpp;
+}
+
+static bp_int32_t CopyPathUtf8(const XText &utf8, char *buffer, size_t capacity, size_t *outRequiredLength)
+{
+    if (!buffer)
     {
-        if (!buffer)
-        {
-            if (capacity > 0 || !outRequiredLength)
-                return BP_ERROR_INVALID_ARGUMENT;
-            *outRequiredLength = utf8.size();
-            return BP_OK;
-        }
-
-        if (outRequiredLength)
-            *outRequiredLength = utf8.size();
-
-        if (capacity == 0)
-            return BP_ERROR_BUFFER_TOO_SMALL;
-
-        if (utf8.size() >= capacity)
-        {
-            if (capacity > 1)
-                memcpy(buffer, utf8.c_str(), capacity - 1);
-            buffer[capacity - 1] = '\0';
-            return BP_ERROR_BUFFER_TOO_SMALL;
-        }
-
-        if (!utf8.empty())
-            memcpy(buffer, utf8.c_str(), utf8.size());
-        buffer[utf8.size()] = '\0';
+        if (capacity > 0 || !outRequiredLength)
+            return BP_ERROR_INVALID_ARGUMENT;
+        *outRequiredLength = utf8.Size();
         return BP_OK;
     }
 
-    // Static C thunks routing to the active PlayerHostService instance
-    static bp_int32_t BP_CDECL Thunk_GetHostInfo(BP_HostInfo *outInfo)
+    if (outRequiredLength)
+        *outRequiredLength = utf8.Size();
+
+    if (capacity == 0)
+        return BP_ERROR_BUFFER_TOO_SMALL;
+
+    if (utf8.Size() >= capacity)
     {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetHostInfo(outInfo) : BP_ERROR_NOT_READY;
+        if (capacity > 1)
+            memcpy(buffer, utf8.CStr(), capacity - 1);
+        buffer[capacity - 1] = '\0';
+        return BP_ERROR_BUFFER_TOO_SMALL;
     }
 
-    static bp_int32_t BP_CDECL Thunk_GetPath(BP_PathKind kind, char *buffer, size_t capacity, size_t *outRequiredLength)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetPath(kind, buffer, capacity, outRequiredLength) : BP_ERROR_NOT_READY;
-    }
+    if (!utf8.IsEmpty())
+        memcpy(buffer, utf8.CStr(), utf8.Size());
+    buffer[utf8.Size()] = '\0';
+    return BP_OK;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetRestartState(BP_RestartState *outState)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetRestartState(outState) : BP_ERROR_NOT_READY;
-    }
+// Static C thunks routing to the active PlayerHostService instance
+static bp_int32_t BP_CDECL Thunk_GetHostInfo(BP_HostInfo *outInfo)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetHostInfo(outInfo) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_RequestRestart(const BP_RestartRequest *request)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->RequestRestart(request) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetPath(BP_PathKind kind, char *buffer, size_t capacity, size_t *outRequiredLength)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetPath(kind, buffer, capacity, outRequiredLength) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetRevisions(BP_ConfigRevisions *outRevisions)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetRevisions(outRevisions) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetRestartState(BP_RestartState *outState)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetRestartState(outState) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetCategoryCount(bp_uint32_t *outCount)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetCategoryCount(outCount) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_RequestRestart(const BP_RestartRequest *request)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->RequestRestart(request) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetCategoryInfo(bp_uint32_t categoryIndex, BP_CategoryInfo *outInfo)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetCategoryInfo(categoryIndex, outInfo) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetRevisions(BP_ConfigRevisions *outRevisions)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetRevisions(outRevisions) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetSettingCount(bp_uint32_t *outCount)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetSettingCount(outCount) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetCategoryCount(bp_uint32_t *outCount)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetCategoryCount(outCount) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetSettingSchema(bp_uint32_t settingIndex, BP_SettingSchema *outSchema)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetSettingSchema(settingIndex, outSchema) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetCategoryInfo(bp_uint32_t categoryIndex, BP_CategoryInfo *outInfo)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetCategoryInfo(categoryIndex, outInfo) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_FindSetting(const char *section, const char *key, bp_uint32_t *outSettingIndex)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->FindSetting(section, key, outSettingIndex) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetSettingCount(bp_uint32_t *outCount)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetSettingCount(outCount) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetChoiceInfo(bp_uint32_t settingIndex, bp_uint32_t choiceIndex, BP_SettingChoice *outChoice)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetChoiceInfo(settingIndex, choiceIndex, outChoice) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetSettingSchema(bp_uint32_t settingIndex, BP_SettingSchema *outSchema)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetSettingSchema(settingIndex, outSchema) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetSettingState(bp_uint32_t settingIndex, BP_SettingState *outState)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetSettingState(settingIndex, outState) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_FindSetting(const char *section, const char *key, bp_uint32_t *outSettingIndex)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->FindSetting(section, key, outSettingIndex) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_ApplyEdits(const BP_ConfigApplyRequest *request, BP_ConfigApplyResult *outResult)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->ApplyEdits(request, outResult) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetChoiceInfo(bp_uint32_t settingIndex, bp_uint32_t choiceIndex, BP_SettingChoice *outChoice)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetChoiceInfo(settingIndex, choiceIndex, outChoice) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_Save(void)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->Save() : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetSettingState(bp_uint32_t settingIndex, BP_SettingState *outState)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetSettingState(settingIndex, outState) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_ResetDefaults(const char *section, bp_uint32_t applyFlags, BP_ConfigApplyResult *outResult)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->ResetDefaults(section, applyFlags, outResult) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_ApplyEdits(const BP_ConfigApplyRequest *request, BP_ConfigApplyResult *outResult)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->ApplyEdits(request, outResult) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDisplayRevision(bp_uint64_t *outRevision)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDisplayRevision(outRevision) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_Save(void)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->Save() : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDisplayState(BP_DisplayState *outState)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDisplayState(outState) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_ResetDefaults(const char *section, bp_uint32_t applyFlags, BP_ConfigApplyResult *outResult)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->ResetDefaults(section, applyFlags, outResult) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDriverCount(bp_uint32_t *outCount)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDriverCount(outCount) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetDisplayRevision(bp_uint64_t *outRevision)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDisplayRevision(outRevision) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDriverInfo(bp_int32_t driverIndex, BP_DriverInfo *outInfo)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDriverInfo(driverIndex, outInfo) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetDisplayState(BP_DisplayState *outState)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDisplayState(outState) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDisplayModeCount(bp_int32_t driverIndex, BP_DisplayModeFilter filter, bp_uint32_t *outCount)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDisplayModeCount(driverIndex, filter, outCount) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetDriverCount(bp_uint32_t *outCount)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDriverCount(outCount) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_GetDisplayModeInfo(bp_int32_t driverIndex, bp_uint32_t modeIndex,
-                                                        BP_DisplayModeFilter filter, BP_DisplayModeInfo *outInfo)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->GetDisplayModeInfo(driverIndex, modeIndex, filter, outInfo) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetDriverInfo(bp_int32_t driverIndex, BP_DriverInfo *outInfo)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDriverInfo(driverIndex, outInfo) : BP_ERROR_NOT_READY;
+}
 
-    static bp_int32_t BP_CDECL Thunk_ApplyDisplay(const BP_DisplayApplyRequest *request, BP_DisplayApplyResult *outResult)
-    {
-        PlayerHostService *svc = PlayerHostService::GetActive();
-        return svc ? svc->ApplyDisplay(request, outResult) : BP_ERROR_NOT_READY;
-    }
+static bp_int32_t BP_CDECL Thunk_GetDisplayModeCount(bp_int32_t driverIndex, BP_DisplayModeFilter filter, bp_uint32_t *outCount)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDisplayModeCount(driverIndex, filter, outCount) : BP_ERROR_NOT_READY;
+}
 
-    static const BP_HostInterface g_HostInterface = {
-        BP_IFACE_HEADER(BP_HostInterface, BP_HOST_INTERFACE_ID, BP_HOST_INTERFACE_MAJOR, BP_HOST_INTERFACE_MINOR),
-        Thunk_GetHostInfo,
-        Thunk_GetPath,
-        Thunk_GetRestartState,
-        Thunk_RequestRestart,
-        Capabilities,
-        Locked, PlayerLifecycle::Register, PlayerLifecycle::Complete,
-    };
+static bp_int32_t BP_CDECL Thunk_GetDisplayModeInfo(bp_int32_t driverIndex, bp_uint32_t modeIndex,
+                                                    BP_DisplayModeFilter filter, BP_DisplayModeInfo *outInfo)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->GetDisplayModeInfo(driverIndex, modeIndex, filter, outInfo) : BP_ERROR_NOT_READY;
+}
 
-    static const BP_ConfigInterface g_ConfigInterface = {
-        BP_IFACE_HEADER(BP_ConfigInterface, BP_CONFIG_INTERFACE_ID, BP_CONFIG_INTERFACE_MAJOR, BP_CONFIG_INTERFACE_MINOR),
-        Thunk_GetRevisions,
-        Thunk_GetCategoryCount,
-        Thunk_GetCategoryInfo,
-        Thunk_GetSettingCount,
-        Thunk_GetSettingSchema,
-        Thunk_FindSetting,
-        Thunk_GetChoiceInfo,
-        Thunk_GetSettingState,
-        Thunk_ApplyEdits,
-        Thunk_Save,
-        Thunk_ResetDefaults,
-    };
+static bp_int32_t BP_CDECL Thunk_ApplyDisplay(const BP_DisplayApplyRequest *request, BP_DisplayApplyResult *outResult)
+{
+    PlayerHostService *svc = PlayerHostService::GetActive();
+    return svc ? svc->ApplyDisplay(request, outResult) : BP_ERROR_NOT_READY;
+}
 
-    static const BP_DisplayInterface g_DisplayInterface = {
-        BP_IFACE_HEADER(BP_DisplayInterface, BP_DISPLAY_INTERFACE_ID, BP_DISPLAY_INTERFACE_MAJOR, BP_DISPLAY_INTERFACE_MINOR),
-        Thunk_GetDisplayRevision,
-        Thunk_GetDisplayState,
-        Thunk_GetDriverCount,
-        Thunk_GetDriverInfo,
-        Thunk_GetDisplayModeCount,
-        Thunk_GetDisplayModeInfo,
-        Thunk_ApplyDisplay,
-    };
-} // namespace
+static const BP_HostInterface g_HostInterface = {
+    BP_IFACE_HEADER(BP_HostInterface, BP_HOST_INTERFACE_ID, BP_HOST_INTERFACE_MAJOR, BP_HOST_INTERFACE_MINOR),
+    Thunk_GetHostInfo,
+    Thunk_GetPath,
+    Thunk_GetRestartState,
+    Thunk_RequestRestart,
+    Capabilities,
+    Locked, PlayerLifecycleRegister, PlayerLifecycleComplete,
+};
+
+static const BP_ConfigInterface g_ConfigInterface = {
+    BP_IFACE_HEADER(BP_ConfigInterface, BP_CONFIG_INTERFACE_ID, BP_CONFIG_INTERFACE_MAJOR, BP_CONFIG_INTERFACE_MINOR),
+    Thunk_GetRevisions,
+    Thunk_GetCategoryCount,
+    Thunk_GetCategoryInfo,
+    Thunk_GetSettingCount,
+    Thunk_GetSettingSchema,
+    Thunk_FindSetting,
+    Thunk_GetChoiceInfo,
+    Thunk_GetSettingState,
+    Thunk_ApplyEdits,
+    Thunk_Save,
+    Thunk_ResetDefaults,
+};
+
+static const BP_DisplayInterface g_DisplayInterface = {
+    BP_IFACE_HEADER(BP_DisplayInterface, BP_DISPLAY_INTERFACE_ID, BP_DISPLAY_INTERFACE_MAJOR, BP_DISPLAY_INTERFACE_MINOR),
+    Thunk_GetDisplayRevision,
+    Thunk_GetDisplayState,
+    Thunk_GetDriverCount,
+    Thunk_GetDriverInfo,
+    Thunk_GetDisplayModeCount,
+    Thunk_GetDisplayModeInfo,
+    Thunk_ApplyDisplay,
+};
 
 static PlayerHostService *g_ActiveService = NULL;
 
@@ -712,7 +728,7 @@ void PlayerHostService::Attach(IPlayerHostRuntime *runtime, const bool *cliOverr
     m_ShuttingDown = false;
     m_HasStartupConfig = false;
     m_LastDisplayApplyStatus = BP_OK;
-    m_LastDisplayApplyMessage.erase();
+    m_LastDisplayApplyMessage.Clear();
     ClearPendingActions();
 
     for (int i = 0; i < CGameConfig::eFieldCount; ++i)
@@ -794,7 +810,7 @@ bool PlayerHostService::RefreshFullscreenMode()
         if (!m_Runtime->ResolveMode(measured, m_ActiveDriver, current))
             current = {-1, width, height, measured.bpp, 0};
     }
-    const auto &previous = m_FullscreenMode;
+    const PlayerDisplayModeEntry &previous = m_FullscreenMode;
     const bool changed = current.width != previous.width || current.height != previous.height ||
                          current.bpp != previous.bpp || current.nativeModeIndex != previous.nativeModeIndex ||
                          current.refreshRate != previous.refreshRate;
@@ -805,7 +821,7 @@ bool PlayerHostService::RefreshFullscreenMode()
 PlayerDisplayModeEntry PlayerHostService::ActiveMode() const
 {
     if (m_FullscreenMode.width) return m_FullscreenMode;
-    const auto &live = m_Runtime->GetRuntimeConfig();
+    const CGameConfig &live = m_Runtime->GetRuntimeConfig();
     return {live.screenMode, live.width, live.height, live.bpp, 0};
 }
 
@@ -821,7 +837,7 @@ void PlayerHostService::WindowResized(int width, int height)
         }
         return;
     }
-    auto &cfg = m_Runtime->GetRuntimeConfig();
+    CGameConfig &cfg = m_Runtime->GetRuntimeConfig();
     if (cfg.width == width && cfg.height == height) return;
     cfg.width = width;
     cfg.height = height;
@@ -981,6 +997,30 @@ bp_uint32_t PlayerHostService::CountRestartPendingSettings() const
     return count;
 }
 
+static bool SelectDisplayMode(const XBuffer<PlayerDisplayModeEntry> &modes, const CGameConfig &cfg,
+                              int width, int height, bool nativeSize, PlayerDisplayModeEntry &out)
+{
+    const PlayerDisplayModeEntry *best = nullptr;
+    for (size_t i = 0; i < modes.Size(); ++i)
+    {
+        const PlayerDisplayModeEntry &mode = modes[i];
+        if (mode.width != width || mode.height != height ||
+            (mode.bpp != 16 && mode.bpp != 32))
+            continue;
+        if (!best || (mode.bpp == cfg.bpp && best->bpp != cfg.bpp) ||
+            (mode.bpp == best->bpp && mode.refreshRate > best->refreshRate))
+            best = &mode;
+    }
+    if (!best) return false;
+    out = *best;
+    if (!nativeSize)
+    {
+        out.width = cfg.width;
+        out.height = cfg.height;
+    }
+    return true;
+}
+
 // One selector for startup, config edits and display requests. A custom
 // window borrows only the desktop selection and its resolved color depth.
 bool IPlayerHostRuntime::ResolveMode(const CGameConfig &cfg, int driver, PlayerDisplayModeEntry &out,
@@ -988,32 +1028,12 @@ bool IPlayerHostRuntime::ResolveMode(const CGameConfig &cfg, int driver, PlayerD
 {
     if (cfg.width <= 0 || cfg.height <= 0 || (cfg.bpp != 16 && cfg.bpp != 32))
         return false;
-    std::vector<PlayerDisplayModeEntry> modes;
+    XBuffer<PlayerDisplayModeEntry> modes;
     if (!GetRawDisplayModes(driver, modes)) return false;
-    const auto select = [&](int width, int height) {
-        const PlayerDisplayModeEntry *best = nullptr;
-        for (const auto &mode : modes)
-        {
-            if (mode.width != width || mode.height != height ||
-                (mode.bpp != 16 && mode.bpp != 32))
-                continue;
-            if (!best || (mode.bpp == cfg.bpp && best->bpp != cfg.bpp) ||
-                (mode.bpp == best->bpp && mode.refreshRate > best->refreshRate))
-                best = &mode;
-        }
-        if (!best) return false;
-        out = *best;
-        if (!nativeSize)
-        {
-            out.width = cfg.width;
-            out.height = cfg.height;
-        }
-        return true;
-    };
-    if (select(cfg.width, cfg.height)) return true;
+    if (SelectDisplayMode(modes, cfg, cfg.width, cfg.height, nativeSize, out)) return true;
     int width, height;
     return cfg.widescreen && !cfg.fullscreen && GetDesktopSize(width, height) &&
-           cfg.width <= width && cfg.height <= height && select(width, height);
+           cfg.width <= width && cfg.height <= height && SelectDisplayMode(modes, cfg, width, height, nativeSize, out);
 }
 
 // SDL lets users drag a regular window to arbitrary sizes. Only this
@@ -1046,18 +1066,19 @@ bool PlayerHostService::ResolveReturnMode(CGameConfig window, PlayerDisplayModeE
 
     // The display may have changed while fullscreen. Choose the closest
     // supported size that fits, then let the usual depth/refresh selector run.
-    std::vector<PlayerDisplayModeEntry> modes;
+    XBuffer<PlayerDisplayModeEntry> modes;
     if (!m_Runtime->GetRawDisplayModes(m_ActiveDriver, modes)) return false;
     const PlayerDisplayModeEntry *best = nullptr;
     long long distance = 0;
-    for (const auto &entry : modes)
+    for (size_t i = 0; i < modes.Size(); ++i)
     {
+        const PlayerDisplayModeEntry &entry = modes[i];
         if ((entry.bpp != 16 && entry.bpp != 32) || entry.width <= 0 || entry.height <= 0 ||
             (bounded && (entry.width > width || entry.height > height)))
             continue;
         const long long dx = entry.width - window.width;
         const long long dy = entry.height - window.height;
-        const auto score = dx * dx + dy * dy;
+        const long long score = dx * dx + dy * dy;
         if (!best || score < distance)
         {
             best = &entry;
@@ -1130,13 +1151,13 @@ bool PlayerHostService::ResolveSafeDefaultDisplay(int &driver, int &width, int &
     if (m_Runtime->ResolveMode(defaults, driver, resolved))
         return true;
 
-    std::vector<PlayerDisplayModeEntry> modes;
-    if (!BuildFilteredModes(driver, BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ, modes) || modes.empty())
+    XBuffer<PlayerDisplayModeEntry> modes;
+    if (!BuildFilteredModes(driver, BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ, modes) || modes.IsEmpty())
         return false;
 
     const PlayerDisplayModeEntry *bestPreferred = NULL;
     const PlayerDisplayModeEntry *bestAnySize = NULL;
-    for (size_t i = 0; i < modes.size(); ++i)
+    for (size_t i = 0; i < modes.Size(); ++i)
     {
         const PlayerDisplayModeEntry &m = modes[i];
         if (m.width >= PLAYER_DEFAULT_WIDTH && m.height >= PLAYER_DEFAULT_HEIGHT)
@@ -1165,36 +1186,36 @@ bool PlayerHostService::ResolveSafeDefaultDisplay(int &driver, int &width, int &
 }
 
 bool PlayerHostService::BuildFilteredModes(int driverIndex, BP_DisplayModeFilter filter,
-                                           std::vector<PlayerDisplayModeEntry> &outModes) const
+                                           XBuffer<PlayerDisplayModeEntry> &outModes) const
 {
-    outModes.clear();
+    outModes.Clear();
     if (!m_Runtime)
         return false;
 
-    std::vector<PlayerDisplayModeEntry> raw;
+    XBuffer<PlayerDisplayModeEntry> raw;
     if (!m_Runtime->GetRawDisplayModes(driverIndex, raw))
         return false;
 
     if (filter == BP_DISPLAY_MODE_FILTER_ALL)
     {
-        for (size_t i = 0; i < raw.size(); ++i)
+        for (size_t i = 0; i < raw.Size(); ++i)
         {
             if (raw[i].bpp > 8)
-                outModes.push_back(raw[i]);
+                outModes.PushBack(raw[i]);
         }
         return true;
     }
 
     if (filter == BP_DISPLAY_MODE_FILTER_DEDUP_HIGHEST_HZ)
     {
-        for (size_t i = 0; i < raw.size(); ++i)
+        for (size_t i = 0; i < raw.Size(); ++i)
         {
             const PlayerDisplayModeEntry &candidate = raw[i];
             if (candidate.bpp <= 8)
                 continue;
 
             bool found = false;
-            for (size_t j = 0; j < outModes.size(); ++j)
+            for (size_t j = 0; j < outModes.Size(); ++j)
             {
                 if (outModes[j].width == candidate.width &&
                     outModes[j].height == candidate.height &&
@@ -1207,7 +1228,7 @@ bool PlayerHostService::BuildFilteredModes(int driverIndex, BP_DisplayModeFilter
                 }
             }
             if (!found)
-                outModes.push_back(candidate);
+                outModes.PushBack(candidate);
         }
         return true;
     }
@@ -1293,9 +1314,9 @@ bp_int32_t PlayerHostService::GetPath(BP_PathKind kind, char *buffer, size_t cap
         return BP_ERROR_NOT_FOUND;
     if (kind == BP_PATH_ROOT)
     {
-        return CopyPathUtf8(PlayerHost::Active().installation.gameRoot, buffer, capacity, outRequiredLength);
+        return CopyPathUtf8(PlayerHostSession::Active().installation.gameRoot, buffer, capacity, outRequiredLength);
     }
-    return CopyPathUtf8(PlayerHost::Active().paths[kind], buffer, capacity, outRequiredLength);
+    return CopyPathUtf8(PlayerHostSession::Active().paths[kind], buffer, capacity, outRequiredLength);
 }
 
 bp_int32_t PlayerHostService::GetRestartState(BP_RestartState *outState)
@@ -1486,7 +1507,7 @@ bp_int32_t PlayerHostService::GetSettingState(bp_uint32_t settingIndex, BP_Setti
         return BP_ERROR_NOT_FOUND;
 
     const SettingDef &def = g_Settings[settingIndex];
-    const auto live = ActiveMode();
+    const PlayerDisplayModeEntry live = ActiveMode();
     switch (def.fieldIndex)
     {
     case CGameConfig::eField_width: outState->RuntimeValue = MakeIntValue(live.width); break;
@@ -1547,9 +1568,9 @@ bp_int32_t PlayerHostService::ApplyEdits(const BP_ConfigApplyRequest *request, B
     if (request->EditCount == 0)
         return BP_OK;
 
-    std::vector<bp_uint32_t> resolvedIndices;
-    resolvedIndices.reserve(request->EditCount);
-    std::vector<bool> seen(g_SettingCount, false);
+    XBuffer<bp_uint32_t> resolvedIndices;
+    resolvedIndices.Reserve(request->EditCount);
+    XBuffer<bool> seen(g_SettingCount, false);
 
     const bool shouldPersist = (request->Flags & BP_APPLY_NO_PERSIST) == 0;
     CGameConfig candidatePersistent = shouldPersist ? m_Runtime->GetPersistentConfig()
@@ -1651,7 +1672,7 @@ bp_int32_t PlayerHostService::ApplyEdits(const BP_ConfigApplyRequest *request, B
             if (!m_Drivers.Encode(candidateDriver, candidatePersistent))
                 return BP_ERROR_OUT_OF_RANGE;
         }
-        resolvedIndices.push_back(idx);
+        resolvedIndices.PushBack(idx);
 
         if (def.fieldIndex == CGameConfig::eField_widescreen)
             touchedWidescreen = true;
@@ -1815,7 +1836,7 @@ bp_int32_t PlayerHostService::ResetDefaults(const char *section, bp_uint32_t app
     if (resettingGraphics)
         ResolveSafeDefaultDisplay(safeDriver, safeWidth, safeHeight, safeBpp);
 
-    std::vector<BP_ConfigEdit> edits;
+    XBuffer<BP_ConfigEdit> edits;
     for (bp_uint32_t i = 0; i < g_SettingCount; ++i)
     {
         const SettingDef &def = g_Settings[i];
@@ -1842,7 +1863,7 @@ bp_int32_t PlayerHostService::ResetDefaults(const char *section, bp_uint32_t app
                 ? MakeBoolValue(def.defaultValue != 0)
                 : MakeIntValue(def.defaultValue);
 
-        edits.push_back(edit);
+        edits.PushBack(edit);
     }
 
     BP_ConfigApplyRequest req;
@@ -1851,8 +1872,8 @@ bp_int32_t PlayerHostService::ResetDefaults(const char *section, bp_uint32_t app
     req.Flags = applyFlags;
     req.ExpectedSchemaRevision = m_SchemaRevision;
     req.ExpectedValueRevision = 0;
-    req.Edits = edits.empty() ? NULL : &edits[0];
-    req.EditCount = edits.size();
+    req.Edits = edits.IsEmpty() ? NULL : &edits[0];
+    req.EditCount = edits.Size();
 
     return ApplyEdits(&req, outResult);
 }
@@ -1876,14 +1897,14 @@ bp_int32_t PlayerHostService::GetDisplayState(BP_DisplayState *outState)
     if (!outState || outState->StructSize < BP_DISPLAY_STATE_1_0_SIZE)
         return BP_ERROR_INVALID_ARGUMENT;
 
-    const auto live = ActiveMode();
+    const PlayerDisplayModeEntry live = ActiveMode();
     const CGameConfig &persistentCfg = m_Runtime->GetPersistentConfig();
 
     int refreshRate = live.refreshRate;
-    std::vector<PlayerDisplayModeEntry> rawModes;
+    XBuffer<PlayerDisplayModeEntry> rawModes;
     if (!m_FullscreenMode.width && m_Runtime->GetRawDisplayModes(m_ActiveDriver, rawModes))
     {
-        for (size_t i = 0; i < rawModes.size(); ++i)
+        for (size_t i = 0; i < rawModes.Size(); ++i)
         {
             if (rawModes[i].nativeModeIndex == live.nativeModeIndex)
             {
@@ -1934,8 +1955,8 @@ bp_int32_t PlayerHostService::GetDriverInfo(bp_int32_t driverIndex, BP_DriverInf
     if (driverIndex < 0 || driverIndex >= m_Runtime->GetDriverCount())
         return BP_ERROR_NOT_FOUND;
 
-    std::string name;
-    std::string desc;
+    XText name;
+    XText desc;
     int rawModeCount = 0;
     unsigned int flags = 0;
     if (!m_Runtime->GetDriverInfo(driverIndex, name, desc, rawModeCount, flags))
@@ -1961,11 +1982,11 @@ bp_int32_t PlayerHostService::GetDisplayModeCount(bp_int32_t driverIndex, BP_Dis
     if (driverIndex < 0 || driverIndex >= m_Runtime->GetDriverCount())
         return BP_ERROR_NOT_FOUND;
 
-    std::vector<PlayerDisplayModeEntry> modes;
+    XBuffer<PlayerDisplayModeEntry> modes;
     if (!BuildFilteredModes(driverIndex, filter, modes))
         return BP_ERROR_NOT_FOUND;
 
-    *outCount = static_cast<bp_uint32_t>(modes.size());
+    *outCount = static_cast<bp_uint32_t>(modes.Size());
     return BP_OK;
 }
 
@@ -1982,12 +2003,12 @@ bp_int32_t PlayerHostService::GetDisplayModeInfo(bp_int32_t driverIndex, bp_uint
     if (driverIndex < 0 || driverIndex >= m_Runtime->GetDriverCount())
         return BP_ERROR_NOT_FOUND;
 
-    std::vector<PlayerDisplayModeEntry> modes;
-    if (!BuildFilteredModes(driverIndex, filter, modes) || modeIndex >= modes.size())
+    XBuffer<PlayerDisplayModeEntry> modes;
+    if (!BuildFilteredModes(driverIndex, filter, modes) || modeIndex >= modes.Size())
         return BP_ERROR_NOT_FOUND;
 
     const PlayerDisplayModeEntry &m = modes[modeIndex];
-    const auto live = ActiveMode();
+    const PlayerDisplayModeEntry live = ActiveMode();
 
     bp_uint32_t flags = BP_DISPLAY_MODE_NONE;
     if (m.width * 3 != m.height * 4)
@@ -2139,7 +2160,7 @@ void PlayerHostService::CommitWindowMode(bp_uint64_t revision)
     if (revision == m_ModeRevision)
     {
         SupersedeDisplay(true, false);
-        const auto &live = m_Runtime->GetRuntimeConfig();
+        const CGameConfig &live = m_Runtime->GetRuntimeConfig();
         CGameConfig candidate = m_Runtime->GetPersistentConfig();
         candidate.width = live.width;
         candidate.height = live.height;
@@ -2155,7 +2176,7 @@ bool PlayerHostService::SetUserFullscreen(bool fullscreen)
 {
     if (!m_Runtime || m_ShuttingDown) return false;
 
-    auto &live = m_Runtime->GetRuntimeConfig();
+    CGameConfig &live = m_Runtime->GetRuntimeConfig();
     CGameConfig target = live;
     const bool wasTemporary = m_WindowBeforeFullscreen.width != 0;
     PlayerDisplayModeEntry window{};
@@ -2174,7 +2195,7 @@ bool PlayerHostService::SetUserFullscreen(bool fullscreen)
         }
     }
     target.fullscreen = fullscreen;
-    const auto revision = m_FullscreenRevision;
+    const bp_uint64_t revision = m_FullscreenRevision;
     if (!DispatchDisplay(target, false, true))
     {
         NotifyDisplayChanged(false);
@@ -2223,26 +2244,27 @@ bool PlayerHostService::DispatchDisplay(CGameConfig target, bool changeMode, boo
     else if (target.driver != m_ActiveDriver || !m_Runtime->ResolveMode(target, m_ActiveDriver, resolved))
     {
         m_LastDisplayApplyStatus = BP_ERROR_OUT_OF_RANGE;
-        m_LastDisplayApplyMessage = "Display transition cancelled: unsupported mode " +
-            std::to_string(target.width) + "x" + std::to_string(target.height) +
-            (target.fullscreen ? " fullscreen" : " windowed");
+        char message[128];
+        SDL_snprintf(message, sizeof(message), "Display transition cancelled: unsupported mode %dx%d %s",
+                     target.width, target.height, target.fullscreen ? "fullscreen" : "windowed");
+        m_LastDisplayApplyMessage = message;
         return false;
     }
 
     // GoFullscreen reads the live depth when creating the CK device. A
     // fullscreen-only request can change that depth or the native index
     // without ever resizing the decorated window.
-    auto &live = m_Runtime->GetRuntimeConfig();
+    CGameConfig &live = m_Runtime->GetRuntimeConfig();
     const bool enterOnly = changeFullscreen && target.fullscreen && !changeMode;
     const int previousDepth = live.bpp;
     if (enterOnly) live.bpp = resolved.bpp;
-    std::string error;
+    XText error;
     if (!m_Runtime->ApplyDisplayTransition(m_ActiveDriver, changeMode ? &resolved : nullptr,
                                           changeFullscreen, target.fullscreen, error))
     {
         if (enterOnly) live.bpp = previousDepth;
         m_LastDisplayApplyStatus = BP_ERROR_INTERNAL;
-        m_LastDisplayApplyMessage = error.empty() ? "Failed to apply display configuration." : error;
+        m_LastDisplayApplyMessage = error.IsEmpty() ? "Failed to apply display configuration." : error;
         return false;
     }
     if (enterOnly || (leaving && resolved.nativeModeIndex < 0))
@@ -2250,7 +2272,7 @@ bool PlayerHostService::DispatchDisplay(CGameConfig target, bool changeMode, boo
     if (changeMode || leaving) m_WindowBeforeFullscreen = {};
     RefreshFullscreenMode();
     m_LastDisplayApplyStatus = BP_OK;
-    m_LastDisplayApplyMessage.clear();
+    m_LastDisplayApplyMessage.Clear();
     return true;
 }
 
@@ -2309,7 +2331,7 @@ void PlayerHostService::DrainPendingActions()
         const int reqY = m_Pending.posY;
         const bool center = m_Pending.centerWindow;
         const bool persist = m_Pending.persistPosition;
-        const auto revision = m_PositionRevision;
+        const bp_uint64_t revision = m_PositionRevision;
         m_Pending.hasWindowPos = false;
         m_Pending.centerWindow = false;
 
@@ -2372,14 +2394,15 @@ extern "C" BP_HOST_EXPORT bp_int32_t BP_CDECL BP_GetHostInterface(
     return svc->GetInterface(interfaceId, majorVersion, outInterface);
 }
 
-bp_int32_t BP_CDECL PlayerLifecycle::Register(void *owner, bp_int32_t (BP_CDECL *step)(void *),
+static bp_int32_t BP_CDECL PlayerLifecycleRegister(void *owner, bp_int32_t (BP_CDECL *step)(void *),
                                               void (BP_CDECL *notify)(void *))
 {
     if (!owner || !step || !notify) return BP_ERROR_INVALID_ARGUMENT;
-    if (quarantined) return BP_ERROR_NOT_READY;
-    const auto locked = Locked();
+    if (g_Quarantined) return BP_ERROR_NOT_READY;
+    const bp_int32_t locked = Locked();
     if (locked != 1) return locked < 0 ? locked : BP_ERROR_NOT_READY;
-    if (state.owner) return BP_ERROR_BUSY;
-    state = {owner, step, notify, std::this_thread::get_id(), false, true};
+    if (g_Cleanup.owner) return BP_ERROR_BUSY;
+    PlayerCleanup cleanup = {owner, step, notify, SDL_GetCurrentThreadID(), false, true};
+    g_Cleanup = cleanup;
     return BP_OK;
 }
