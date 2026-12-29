@@ -1,4 +1,6 @@
-#pragma once
+#ifndef PLAYER_WINDOWSIZE_H
+#define PLAYER_WINDOWSIZE_H
+
 #include <SDL3/SDL.h>
 
 // SDL sizes are in logical window units. CK render contexts use drawable pixels.
@@ -24,3 +26,5 @@ inline bool ReadBorderlessSize(SDL_Window *window, int &width, int &height)
     return window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) &&
            SDL_GetWindowSize(window, &width, &height) && width > 0 && height > 0;
 }
+
+#endif // PLAYER_WINDOWSIZE_H
