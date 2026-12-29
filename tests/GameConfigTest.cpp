@@ -3,8 +3,7 @@
 #include <gtest/gtest.h>
 #include <fstream>
 #include <filesystem>
-#include <thread>
-#include <chrono>
+#include <SDL3/SDL_timer.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -27,43 +26,42 @@
 #include "IniFile.h"
 #include "Utils.h"
 
-namespace fs = std::filesystem;
 
-static fs::path NativeFilesystemPath(const fs::path &path) {
+static std::filesystem::path NativeFilesystemPath(const std::filesystem::path &path) {
 #if defined(_WIN32)
-    const auto absolute = fs::absolute(path);
+    const std::filesystem::path absolute = std::filesystem::absolute(path);
     const wchar_t *native = absolute.c_str();
     if (wcsncmp(native, L"\\\\?\\", 4) != 0)
-        return fs::path(L"\\\\?\\").concat(native);
+        return std::filesystem::path(L"\\\\?\\").concat(native);
 #endif
     return path;
 }
 
 class ScopedCurrentDirectory {
 public:
-    explicit ScopedCurrentDirectory(const fs::path& path)
-        : m_Previous(fs::current_path()) {
-        fs::current_path(NativeFilesystemPath(path));
+    explicit ScopedCurrentDirectory(const std::filesystem::path& path)
+        : m_Previous(std::filesystem::current_path()) {
+        std::filesystem::current_path(NativeFilesystemPath(path));
     }
 
     ~ScopedCurrentDirectory() {
-        fs::current_path(m_Previous);
+        std::filesystem::current_path(m_Previous);
     }
 
 private:
-    fs::path m_Previous;
+    std::filesystem::path m_Previous;
 };
 
 class GameConfigTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        testDir = fs::temp_directory_path() / ("gameconfig_test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        fs::create_directories(testDir);
+        testDir = std::filesystem::temp_directory_path() / ("gameconfig_test-" + XNumberText(SDL_GetTicksNS())).CStr();
+        std::filesystem::create_directories(testDir);
         testIniPath = testDir / "test_config.ini";
     }
 
     void TearDown() override {
-        fs::remove_all(NativeFilesystemPath(testDir));
+        std::filesystem::remove_all(NativeFilesystemPath(testDir));
     }
 
     void CreateTestIni(const XText& content) {
@@ -72,15 +70,15 @@ protected:
         file.close();
     }
 
-    XText ReadFile(const fs::path& path) {
+    XText ReadFile(const std::filesystem::path& path) {
         std::ifstream file(path);
         XText content((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
         return content;
     }
 
-    fs::path testDir;
-    fs::path testIniPath;
+    std::filesystem::path testDir;
+    std::filesystem::path testIniPath;
 };
 
 // Test default constructor initialization
@@ -181,8 +179,8 @@ TEST_F(GameConfigTest, PathManagement) {
 }
 
 TEST_F(GameConfigTest, EnsureConfigPathNormalizesStoredRelativePath) {
-    fs::path otherDir = testDir / "other";
-    fs::create_directories(otherDir);
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::create_directories(otherDir);
 
     bool ensured = false;
     {
@@ -193,16 +191,16 @@ TEST_F(GameConfigTest, EnsureConfigPathNormalizesStoredRelativePath) {
         config.SetPath(eConfigPath, XPathText(testIniPath.filename()).CStr());
         ensured = config.EnsureConfigPath();
 
-        EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
+        EXPECT_EQ(std::filesystem::path(config.GetPath(eConfigPath)), std::filesystem::absolute(testIniPath));
     }
     ASSERT_TRUE(ensured);
 }
 
 TEST_F(GameConfigTest, ResolvePathUsesRuntimeBaseInsteadOfCurrentDirectory) {
-    fs::path runtimeBase = testDir / "runtime";
-    fs::path otherDir = testDir / "other";
-    fs::create_directories(runtimeBase);
-    fs::create_directories(otherDir);
+    std::filesystem::path runtimeBase = testDir / "runtime";
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::create_directories(runtimeBase);
+    std::filesystem::create_directories(otherDir);
 
     {
         ScopedCurrentDirectory scopedDir(otherDir);
@@ -213,7 +211,7 @@ TEST_F(GameConfigTest, ResolvePathUsesRuntimeBaseInsteadOfCurrentDirectory) {
 
         XString resolved;
         ASSERT_TRUE(config.ResolvePath(eLogPath, resolved));
-        EXPECT_EQ(fs::path(resolved.CStr()), runtimeBase / "Logs/Player.log");
+        EXPECT_EQ(std::filesystem::path(resolved.CStr()), runtimeBase / "Logs/Player.log");
     }
 }
 
@@ -259,7 +257,7 @@ TEST_F(GameConfigTest, PathUtilitiesKeepRootSeparators) {
 }
 
 TEST_F(GameConfigTest, GetAbsolutePathFailsWithoutTruncating) {
-    fs::path absolute = testDir / "a file with a long enough name.ini";
+    std::filesystem::path absolute = testDir / "a file with a long enough name.ini";
     char small[8] = {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'};
 
     EXPECT_FALSE(utils::GetAbsolutePath(small, sizeof(small), XPathText(absolute).CStr()));
@@ -270,12 +268,12 @@ TEST_F(GameConfigTest, GetAbsolutePathFailsWithoutTruncating) {
 }
 
 TEST_F(GameConfigTest, GetAbsolutePathUsesLongCurrentDirectory) {
-    fs::path longDir = testDir / "runtime cwd";
+    std::filesystem::path longDir = testDir / "runtime cwd";
     while (XPathText(longDir).Size() <= static_cast<size_t>(MAX_PATH) + 32)
         longDir /= "segment with spaces";
 
     std::error_code error;
-    fs::create_directories(NativeFilesystemPath(longDir), error);
+    std::filesystem::create_directories(NativeFilesystemPath(longDir), error);
     ASSERT_FALSE(error) << "Failed to prepare long current directory: " << XErrorText(error);
 
     char resolved[4096] = {0};
@@ -285,7 +283,7 @@ TEST_F(GameConfigTest, GetAbsolutePathUsesLongCurrentDirectory) {
     }
 
     // The current directory resolves symbolic links, as /var on macOS.
-    EXPECT_EQ(fs::weakly_canonical(fs::path(resolved)), fs::weakly_canonical(longDir / "relative file.txt"));
+    EXPECT_EQ(std::filesystem::weakly_canonical(std::filesystem::path(resolved)), std::filesystem::weakly_canonical(longDir / "relative file.txt"));
     EXPECT_GT(strlen(resolved), static_cast<size_t>(MAX_PATH));
 }
 
@@ -510,7 +508,7 @@ TEST_F(GameConfigTest, SaveToIni) {
     config.SaveToIni(XPathText(testIniPath).CStr());
     
     // Verify file was created and contains expected content
-    EXPECT_TRUE(fs::exists(testIniPath));
+    EXPECT_TRUE(std::filesystem::exists(testIniPath));
     
     XText content = ReadFile(testIniPath);
     
@@ -559,7 +557,7 @@ TEST_F(GameConfigTest, ExternalChangeMerging) {
     EXPECT_EQ(config.langId, 1);
     
     // Simulate external modification of the file
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    SDL_Delay(10);
     CreateTestIni("[Graphics]\nDriver=2\nWidth=1024\n[Game]\nLanguage=2\n");
     
     // Change some values in memory
@@ -588,7 +586,7 @@ TEST_F(GameConfigTest, MissingLoadedKeysKeepInMemoryChangesWhenExternallyAdded) 
     EXPECT_EQ(config.driver, 1);
     EXPECT_EQ(config.width, PLAYER_DEFAULT_WIDTH);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    SDL_Delay(10);
     CreateTestIni("[Graphics]\nDriver=2\nWidth=1024\n");
 
     config.width = 1280;
@@ -606,8 +604,8 @@ TEST_F(GameConfigTest, MissingLoadedKeysKeepInMemoryChangesWhenExternallyAdded) 
 
 TEST_F(GameConfigTest, SaveAfterLoadUsesResolvedConfigPathWhenCurrentDirectoryChanges) {
     CreateTestIni("[Graphics]\nWidth=640\nHeight=480\n");
-    fs::path otherDir = testDir / "other";
-    fs::create_directories(otherDir);
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::create_directories(otherDir);
 
     CGameConfig config;
     config.SetRuntimeBasePath(XPathText(testDir).CStr());
@@ -626,13 +624,13 @@ TEST_F(GameConfigTest, SaveAfterLoadUsesResolvedConfigPathWhenCurrentDirectoryCh
     CGameConfig savedConfig;
     savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1280);
-    EXPECT_FALSE(fs::exists(otherDir / testIniPath.filename()));
+    EXPECT_FALSE(std::filesystem::exists(otherDir / testIniPath.filename()));
 }
 
 TEST_F(GameConfigTest, ExplicitLoadUsingStoredConfigPathResolvesPathForLaterWrites) {
     CreateTestIni("[Graphics]\nWidth=640\nHeight=480\n");
-    fs::path otherDir = testDir / "other";
-    fs::create_directories(otherDir);
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::create_directories(otherDir);
 
     CGameConfig config;
     config.SetRuntimeBasePath(XPathText(testDir).CStr());
@@ -647,17 +645,17 @@ TEST_F(GameConfigTest, ExplicitLoadUsingStoredConfigPathResolvesPathForLaterWrit
     }
 
     ASSERT_TRUE(saved);
-    EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
+    EXPECT_EQ(std::filesystem::path(config.GetPath(eConfigPath)), std::filesystem::absolute(testIniPath));
 
     CGameConfig savedConfig;
     savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1440);
-    EXPECT_FALSE(fs::exists(otherDir / testIniPath.filename()));
+    EXPECT_FALSE(std::filesystem::exists(otherDir / testIniPath.filename()));
 }
 
 TEST_F(GameConfigTest, ExplicitLoadPathBecomesDefaultSavePath) {
     CreateTestIni("[Graphics]\nWidth=640\nHeight=480\n");
-    fs::path otherIniPath = testDir / "other.ini";
+    std::filesystem::path otherIniPath = testDir / "other.ini";
 
     CGameConfig config;
     config.SetPath(eConfigPath, XPathText(otherIniPath).CStr());
@@ -667,12 +665,12 @@ TEST_F(GameConfigTest, ExplicitLoadPathBecomesDefaultSavePath) {
     bool saved = config.SaveToIni();
 
     ASSERT_TRUE(saved);
-    EXPECT_EQ(fs::path(config.GetPath(eConfigPath)), fs::absolute(testIniPath));
+    EXPECT_EQ(std::filesystem::path(config.GetPath(eConfigPath)), std::filesystem::absolute(testIniPath));
 
     CGameConfig savedConfig;
     savedConfig.LoadFromIni(XPathText(testIniPath).CStr());
     EXPECT_EQ(savedConfig.width, 1600);
-    EXPECT_FALSE(fs::exists(otherIniPath));
+    EXPECT_FALSE(std::filesystem::exists(otherIniPath));
 }
 
 // Test relative vs absolute paths
@@ -701,7 +699,7 @@ TEST_F(GameConfigTest, SnapshotManagement) {
     EXPECT_EQ(config.width, 1024);
     
     // Modify external file
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    SDL_Delay(10);
     CreateTestIni("[Graphics]\nDriver=3\nWidth=1280\n");
     
     // Change one value in memory, leave other unchanged
@@ -787,7 +785,7 @@ FullScreen=1
     
     CreateTestIni(iniContent);
     
-    auto start = std::chrono::high_resolution_clock::now();
+    const Uint64 start = SDL_GetTicks();
     
     // Perform many load/save operations
     for (int i = 0; i < 100; ++i) {
@@ -801,21 +799,20 @@ FullScreen=1
         config.SaveToIni(tempPath.CStr());
     }
     
-    auto end = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    const Uint64 duration = SDL_GetTicks() - start;
     
     // Should complete within reasonable time (adjust threshold as needed)
     // INI operations are disk-heavy on Windows and this debug target now does
     // additional snapshot work for merge-safe saves.
-    EXPECT_LT(duration.count(), 60000); // Less than 60 seconds for 100 operations
+    EXPECT_LT(duration, 60000u); // Less than 60 seconds for 100 operations
 }
 
 TEST_F(GameConfigTest, FlatLayoutUsesExecutableDirectoryAsRootPath) {
-    fs::path runtimeBase = testDir / "flat_root";
-    fs::path otherDir = testDir / "other";
-    fs::path cmoFile = runtimeBase / "base.cmo";
-    fs::create_directories(runtimeBase);
-    fs::create_directories(otherDir);
+    std::filesystem::path runtimeBase = testDir / "flat_root";
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::path cmoFile = runtimeBase / "base.cmo";
+    std::filesystem::create_directories(runtimeBase);
+    std::filesystem::create_directories(otherDir);
     std::ofstream(cmoFile).close();
 
     {
@@ -830,14 +827,14 @@ TEST_F(GameConfigTest, FlatLayoutUsesExecutableDirectoryAsRootPath) {
         EXPECT_STREQ(config.GetPath(eCmoPath), "base.cmo");
     }
 
-    fs::remove_all(runtimeBase);
+    std::filesystem::remove_all(runtimeBase);
 }
 
 TEST_F(GameConfigTest, DefaultLayoutUsesParentDirectoryAsRootPath) {
-    fs::path runtimeBase = testDir / "parent_root";
-    fs::path otherDir = testDir / "other";
-    fs::create_directories(runtimeBase);
-    fs::create_directories(otherDir);
+    std::filesystem::path runtimeBase = testDir / "parent_root";
+    std::filesystem::path otherDir = testDir / "other";
+    std::filesystem::create_directories(runtimeBase);
+    std::filesystem::create_directories(otherDir);
 
     {
         ScopedCurrentDirectory scopedDir(otherDir);
@@ -851,7 +848,7 @@ TEST_F(GameConfigTest, DefaultLayoutUsesParentDirectoryAsRootPath) {
         EXPECT_STREQ(config.GetPath(eCmoPath), "base.cmo");
     }
 
-    fs::remove_all(runtimeBase);
+    std::filesystem::remove_all(runtimeBase);
 }
 
 // Test X-macro expansion correctness

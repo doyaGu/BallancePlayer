@@ -2,7 +2,7 @@
 #include "XPathText.h"
 #include <gtest/gtest.h>
 #include <filesystem>
-#include <chrono>
+#include <SDL3/SDL_timer.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -20,16 +20,14 @@
 #include "PlayerOptions.h"
 #include "Utils.h"
 
-namespace fs = std::filesystem;
 
-namespace {
 struct PathOptionCase {
     const char *option;
     PathCategory category;
     const char *value;
 };
 
-const PathOptionCase kPathOptionCases[] = {
+static const PathOptionCase kPathOptionCases[] = {
     {"--config", eConfigPath, "custom.ini"},
     {"--log", eLogPath, "custom.log"},
     {"--cmo", eCmoPath, "custom.cmo"},
@@ -42,7 +40,6 @@ const PathOptionCase kPathOptionCases[] = {
     {"--bitmap-path", eBitmapPath, "textures"},
     {"--data-path", eDataPath, "data"},
 };
-}
 
 TEST(PlayerOptionsTest, DisablesLifeHudFixIndependently) {
     CmdlineParser parser("--disable-life-hud-fix");
@@ -156,16 +153,15 @@ TEST(PlayerOptionsTest, ConfigPathDoesNotStopFurtherPathScanning) {
 }
 
 TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
-    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_all_paths-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::remove_all(testRoot);
-    fs::create_directories(testRoot);
+    std::filesystem::path testRoot = std::filesystem::temp_directory_path() / ("playeroptions_all_paths-" + XNumberText(SDL_GetTicksNS())).CStr();
+    std::filesystem::remove_all(testRoot);
+    std::filesystem::create_directories(testRoot);
 
     XText cmdline;
-    for (const auto &testCase : kPathOptionCases) {
-        fs::path valuePath = testRoot / testCase.value;
+    for (const PathOptionCase &testCase : kPathOptionCases) {
+        std::filesystem::path valuePath = testRoot / testCase.value;
         if (testCase.category >= eRootPath)
-            fs::create_directories(valuePath);
+            std::filesystem::create_directories(valuePath);
 
         cmdline += testCase.option;
         cmdline += " \"";
@@ -178,19 +174,18 @@ TEST(PlayerOptionsTest, AppliesEveryDocumentedPathOption) {
 
     playeroptions::ApplyPathOptions(config, parser);
 
-    for (const auto &testCase : kPathOptionCases) {
-        fs::path valuePath = testRoot / testCase.value;
+    for (const PathOptionCase &testCase : kPathOptionCases) {
+        std::filesystem::path valuePath = testRoot / testCase.value;
         EXPECT_STREQ(config.GetPath(testCase.category), XPathText(valuePath).CStr()) << testCase.option;
         EXPECT_TRUE(playeroptions::HasPathOption(testCase.option)) << testCase.option;
     }
 
-    fs::remove_all(testRoot);
+    std::filesystem::remove_all(testRoot);
 }
 
 TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirectories) {
-    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_missing_paths-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::remove_all(testRoot);
+    std::filesystem::path testRoot = std::filesystem::temp_directory_path() / ("playeroptions_missing_paths-" + XNumberText(SDL_GetTicksNS())).CStr();
+    std::filesystem::remove_all(testRoot);
 
     const PathOptionCase directoryPathOptions[] = {
         {"--root-path", eRootPath, "missing-root"},
@@ -204,8 +199,8 @@ TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirector
     };
 
     XText cmdline;
-    for (const auto &testCase : directoryPathOptions) {
-        fs::path valuePath = testRoot / testCase.value;
+    for (const PathOptionCase &testCase : directoryPathOptions) {
+        std::filesystem::path valuePath = testRoot / testCase.value;
         cmdline += testCase.option;
         cmdline += " \"";
         cmdline += XPathText(valuePath);
@@ -217,8 +212,8 @@ TEST(PlayerOptionsTest, ExplicitDirectoryPathOptionsDoNotRequireExistingDirector
 
     playeroptions::ApplyPathOptions(config, parser);
 
-    for (const auto &testCase : directoryPathOptions) {
-        fs::path valuePath = testRoot / testCase.value;
+    for (const PathOptionCase &testCase : directoryPathOptions) {
+        std::filesystem::path valuePath = testRoot / testCase.value;
         EXPECT_STREQ(config.GetPath(testCase.category), XPathText(valuePath).CStr()) << testCase.option;
     }
 }
@@ -241,14 +236,13 @@ TEST(PlayerOptionsTest, CompositionPathDoesNotRecomputeRootDerivedPaths) {
 }
 
 TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
-    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::create_directories(testRoot / "Plugins");
-    fs::create_directories(testRoot / "RenderEngines");
-    fs::create_directories(testRoot / "Managers");
-    fs::create_directories(testRoot / "BuildingBlocks");
-    fs::create_directories(testRoot / "Sounds");
-    fs::create_directories(testRoot / "Textures");
+    std::filesystem::path testRoot = std::filesystem::temp_directory_path() / ("playeroptions_root-" + XNumberText(SDL_GetTicksNS())).CStr();
+    std::filesystem::create_directories(testRoot / "Plugins");
+    std::filesystem::create_directories(testRoot / "RenderEngines");
+    std::filesystem::create_directories(testRoot / "Managers");
+    std::filesystem::create_directories(testRoot / "BuildingBlocks");
+    std::filesystem::create_directories(testRoot / "Sounds");
+    std::filesystem::create_directories(testRoot / "Textures");
 
     XText cmdline = "--root-path \"" + XPathText(testRoot) + "\"";
     CmdlineParser parser(cmdline.CStr());
@@ -264,15 +258,15 @@ TEST(PlayerOptionsTest, RootPathRecomputesImplicitDependentPaths) {
     EXPECT_STREQ(config.GetPath(eBitmapPath), utils::JoinPath(XPathText(testRoot).CStr(), "Textures\\", true).CStr());
     EXPECT_STREQ(config.GetPath(eDataPath), utils::JoinPath(XPathText(testRoot).CStr(), "", true).CStr());
 
-    fs::remove_all(testRoot);
+    std::filesystem::remove_all(testRoot);
 }
 
 TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTruncation) {
     // The root fits in MAX_PATH; its Plugins directory does not.
-    const fs::path temp = fs::temp_directory_path();
+    const std::filesystem::path temp = std::filesystem::temp_directory_path();
     ASSERT_LT(XPathText(temp).Size(), static_cast<size_t>(MAX_PATH - 8));
     XText longName(static_cast<size_t>(MAX_PATH) - 8 - XPathText(temp).Size(), 'r');
-    fs::path testRoot = temp / longName.CStr();
+    std::filesystem::path testRoot = temp / longName.CStr();
     XText rootString = XPathText(testRoot);
     ASSERT_LT(rootString.Size(), static_cast<size_t>(MAX_PATH));
 
@@ -288,16 +282,14 @@ TEST(PlayerOptionsTest, LongRootPathRecomputesImplicitDependentPathsWithoutTrunc
 }
 
 TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
-    fs::path testRoot = fs::temp_directory_path() / ("playeroptions_root_explicit-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::path customPlugins = fs::temp_directory_path() / ("playeroptions_custom_plugins-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::create_directories(testRoot / "RenderEngines");
-    fs::create_directories(testRoot / "Managers");
-    fs::create_directories(testRoot / "BuildingBlocks");
-    fs::create_directories(testRoot / "Sounds");
-    fs::create_directories(testRoot / "Textures");
-    fs::create_directories(customPlugins);
+    std::filesystem::path testRoot = std::filesystem::temp_directory_path() / ("playeroptions_root_explicit-" + XNumberText(SDL_GetTicksNS())).CStr();
+    std::filesystem::path customPlugins = std::filesystem::temp_directory_path() / ("playeroptions_custom_plugins-" + XNumberText(SDL_GetTicksNS())).CStr();
+    std::filesystem::create_directories(testRoot / "RenderEngines");
+    std::filesystem::create_directories(testRoot / "Managers");
+    std::filesystem::create_directories(testRoot / "BuildingBlocks");
+    std::filesystem::create_directories(testRoot / "Sounds");
+    std::filesystem::create_directories(testRoot / "Textures");
+    std::filesystem::create_directories(customPlugins);
 
     XText cmdline = "--root-path \"" + XPathText(testRoot) + "\" --plugin-path \"" + XPathText(customPlugins) + "\"";
     CmdlineParser parser(cmdline.CStr());
@@ -309,8 +301,8 @@ TEST(PlayerOptionsTest, ExplicitDependentPathOverridesRootPathDerivedPath) {
 
     EXPECT_STREQ(config.GetPath(eRenderEnginePath), utils::JoinPath(XPathText(testRoot).CStr(), "RenderEngines\\", true).CStr());
 
-    fs::remove_all(testRoot);
-    fs::remove_all(customPlugins);
+    std::filesystem::remove_all(testRoot);
+    std::filesystem::remove_all(customPlugins);
 }
 
 TEST(PlayerOptionsTest, ExposesMetadataForConfigAndPathOptions) {
