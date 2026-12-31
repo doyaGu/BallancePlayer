@@ -263,45 +263,21 @@ static bool ReplaceListScreenModes(CKBehavior *screenModes)
     return true;
 }
 
-static bool UnlockWidescreen(CKBehavior *screenModes, CKBehavior *minWidth)
+static bool UnlockScreenModes(CKBehavior *screenModes, CKBehavior *minWidth, CKBehavior *bppFilter,
+                              bool widescreen, bool highResolution)
 {
-    if (!screenModes || !minWidth)
+    if (!screenModes)
         return false;
 
-    CKBehavior *ic = scriptutils::GetBehavior(screenModes, "Insert Column", "ScreenModes");
-    if (!ic)
+    CKBehavior *first = widescreen ? scriptutils::GetBehavior(screenModes, "Insert Column", "ScreenModes") : minWidth;
+    CKBehavior *next = highResolution ? bppFilter : minWidth;
+    if (!first || !next)
         return false;
 
-    CKBehaviorLink *linkScIc = scriptutils::RemoveBehaviorLink(screenModes, "Set Cell", ic, 0, 0);
-    if (!linkScIc)
-        return false;
-
-    CKBehavior *sc = linkScIc->GetInBehaviorIO()->GetOwner();
-    CKDestroyObject(linkScIc);
-
-    scriptutils::RemoveBehaviorLink(screenModes, "Remove Column", minWidth, 0, 0, true);
-    scriptutils::CreateBehaviorLink(screenModes, sc, minWidth, 0, 0);
-
-    return true;
-}
-
-static bool UnlockHighResolution(CKBehavior *screenModes, CKBehavior *bppFilter, CKBehavior *minWidth, CKBehavior *maxWidth, bool unlockWidescreen)
-{
-    if (!screenModes || !bppFilter || !minWidth || !maxWidth)
-        return false;
-
-    const char *inBehName = (unlockWidescreen) ? "Set Cell" : "Remove Column";
-    CKBehaviorLink *linkRri = scriptutils::RemoveBehaviorLink(screenModes, inBehName, minWidth, 0, 0);
-    if (!linkRri)
-        return false;
-
-    CKBehavior *inBeh = linkRri->GetInBehaviorIO()->GetOwner();
-    CKDestroyObject(linkRri);
-
-    scriptutils::RemoveBehaviorLink(screenModes, maxWidth, bppFilter, 0, 0, true);
-    scriptutils::CreateBehaviorLink(screenModes, inBeh, bppFilter, 0, 0);
-
-    return true;
+    // Reuse the incoming link so later objects keep their IDs and execution order.
+    const char *source = widescreen ? "Set Cell" : "Remove Column";
+    CKBehaviorLink *link = scriptutils::GetBehaviorLink(screenModes, source, first, 0, 0);
+    return link && link->SetOutBehaviorIO(next->GetInput(0)) == CK_OK;
 }
 
 static bool UnlockFramerate(CKBehavior *synchToScreen)
@@ -497,7 +473,6 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
 
     CKBehavior *bbpFilter = NULL;
     CKBehavior *minWidth = NULL;
-    CKBehavior *maxWidth = NULL;
     for (i = 0; i < sm->GetSubBehaviorCount(); ++i)
     {
         CKBehavior *beh = sm->GetSubBehavior(i);
@@ -510,9 +485,6 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
                     break;
                 case 640: // Minimum width
                     minWidth = beh;
-                    break;
-                case 1600: // Maximum width
-                    maxWidth = beh;
                     break;
                 default:
                     break;
@@ -530,18 +502,10 @@ bool EditScript(CKLevel *level, const CGameConfig &config, const char *resolvedF
         scriptutils::SetInputParameterValue(bbpFilter, 2, config.bpp);
     }
 
-    // Unlock widescreen (Not 4:3)
-    if (config.unlockWidescreen)
+    if (config.unlockWidescreen || config.unlockHighResolution)
     {
-        if (!UnlockWidescreen(sm, minWidth))
-            CLogger::Get().Warn("Failed to unlock widescreen");
-    }
-
-    // Unlock high resolution
-    if (config.unlockHighResolution)
-    {
-        if (!UnlockHighResolution(sm, bbpFilter, minWidth, maxWidth, config.unlockWidescreen))
-            CLogger::Get().Warn("Failed to unlock high resolution");
+        if (!UnlockScreenModes(sm, minWidth, bbpFilter, config.unlockWidescreen, config.unlockHighResolution))
+            CLogger::Get().Warn("Failed to unlock screen modes");
     }
 
     CKBehavior *sts = scriptutils::GetBehavior(defaultLevel, "Synch to Screen");
